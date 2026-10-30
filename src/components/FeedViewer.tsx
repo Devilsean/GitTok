@@ -48,7 +48,7 @@ function loadPos(feedKey: string): number {
  * - 同 Tab 切走再切回时保留浏览位置（父组件保持挂载、仅隐藏）
  */
 export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) {
-  const { items, status, error, loadMore } = useFeed(feed, active)
+  const { items, status, error, retryAfterSec, loadMore } = useFeed(feed, active)
   const containerRef = useRef<HTMLDivElement>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const indexRef = useRef(0)
@@ -59,6 +59,8 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
   const [hintDone, setHintDone] = useState(() => localStorage.getItem('gittok_hint_seen') === '1')
   // 位置指示：翻页时短暂显示，随后淡出（TikTok 不会一直告诉你刷到第几个）
   const [posFlash, setPosFlash] = useState(false)
+  // 限额退避倒计时：>0 时禁止手动重试并每秒递减，归零后自动重试一次
+  const [cooldown, setCooldown] = useState(0)
 
   // feed 切换时回到顶部
   useEffect(() => {
@@ -81,6 +83,45 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
   useEffect(() => {
     if (status === 'ready' && items.length - activeIndex <= 5) void loadMore()
   }, [status, items.length, activeIndex, loadMore])
+
+  // 限额退避：进入限额错误态时启动倒计时，期间禁用手动重试，
+  // 限额退避：进入限额错误态时启动倒计时，期间禁用手动重试。
+  // 没有退避时，用户在限额期间反复点「重试」会不断打出注定失败的请求，
+  // 既拿不到结果又白白消耗本轮窗口的机会。
+  //
+  // 只倒计时不自动重试：自动重试会与 status 的 error→loading→error 循环
+  // 耦合，打出高频失败请求（实测 0.1s 一次）。倒计时结束只恢复按钮可用，
+  // 由用户决定何时再试。
+  //
+  // 倒计时按「截止时刻」而非「每次重置」：失败重试会让 status 在
+  // error↔loading 间摆动，若每次都重置倒计时，秒数永远归不了零。
+  const retryDeadlineRef = useRef(0)
+  useEffect(() => {
+    if (status !== 'error') return
+    if (retryAfterSec <= 0) {
+      // 非限额错误（网络/鉴权等）：按钮立即可用
+      setCooldown(0)
+      retryDeadlineRef.current = 0
+      return
+    }
+    if (retryDeadlineRef.current === 0) {
+      retryDeadlineRef.current = Date.now() + retryAfterSec * 1000
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((retryDeadlineRef.current - Date.now()) / 1000))
+      setCooldown(left)
+      if (left <= 0) window.clearInterval(timer)
+    }
+    tick()
+    const timer = window.setInterval(tick, 500)
+    return () => window.clearInterval(timer)
+  }, [status, retryAfterSec])
+
+  // 换流时清掉退避截止时间，新流从干净状态开始
+  useEffect(() => {
+    retryDeadlineRef.current = 0
+    setCooldown(0)
+  }, [feed?.key])
 
   // 媒体预载 + 形态预解析：og 图 / README / 主图 / 视频首块。
   //
@@ -205,9 +246,15 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
             <div className="center-msg">
               <div className="emoji">⚠️</div>
               <p className="muted">{error}</p>
-              <button className="btn accent" onClick={() => void loadMore()}>
-                重试
-              </button>
+              {cooldown > 0 ? (
+                <button className="btn accent" disabled>
+                  {cooldown} 秒后可重试
+                </button>
+              ) : (
+                <button className="btn accent" onClick={() => void loadMore()}>
+                  重试
+                </button>
+              )}
             </div>
           </div>
         )}

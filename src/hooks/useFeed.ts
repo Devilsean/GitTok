@@ -12,6 +12,8 @@ export function useFeed(feed: Feed | null, enabled: boolean) {
   const [items, setItems] = useState<FeedItem[]>([])
   const [status, setStatus] = useState<FeedStatus>('idle')
   const [error, setError] = useState('')
+  /** 限额错误时距恢复的秒数（0 表示非限额错误，可立即重试） */
+  const [retryAfterSec, setRetryAfterSec] = useState(0)
   const pageRef = useRef(0)
   const busyRef = useRef(false)
   const reqRef = useRef(0)
@@ -29,6 +31,7 @@ export function useFeed(feed: Feed | null, enabled: boolean) {
     setItems([])
     setStatus('idle')
     setError('')
+    setRetryAfterSec(0)
   }, [feed?.key])
 
   const loadMore = useCallback(async () => {
@@ -50,20 +53,23 @@ export function useFeed(feed: Feed | null, enabled: boolean) {
     } catch (e) {
       if (reqRef.current !== req) return
       let msg = '加载失败，请稍后重试'
+      let retryAfterSec = 0
       if (e instanceof RecommendError) msg = e.message
       else if (e instanceof RateLimitError) {
         msg = `GitHub API 限额已用尽${e.resetAt ? `，${e.resetAt} 后恢复` : ''}。登录后限额提升为 5000 次/小时`
+        retryAfterSec = e.retryAfterSec
       } else if (e instanceof AuthError) {
         msg = '登录已失效，请点击右上角重新登录'
       } else if (e instanceof Error) {
         msg = e.message
       }
       setError(msg)
+      setRetryAfterSec(retryAfterSec)
       setStatus('error')
     } finally {
       busyRef.current = false
     }
   }, [feed, enabled, status])
 
-  return { items, status, error, loadMore }
+  return { items, status, error, retryAfterSec, loadMore }
 }

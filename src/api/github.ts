@@ -19,6 +19,8 @@ export class RateLimitError extends Error {
   constructor(
     public bucket: 'core' | 'search',
     public resetAt: string,
+    /** 距离配额恢复还有多少秒（用于倒计时；未知时为 0） */
+    public retryAfterSec = 0,
   ) {
     super('GitHub API 限额已用尽')
   }
@@ -44,6 +46,10 @@ export interface RateSnapshot {
   remaining: number
   limit: number
   bucket: string
+  /** 配额恢复时间戳（毫秒）；未知时为 0 */
+  resetAt: number
+  /** search 桶的恢复时间戳（毫秒）；未知时为 0。限额提示需要它——搜索限额 1 分钟就恢复 */
+  searchResetAt?: number
 }
 
 let rateSnap: RateSnapshot | null = null
@@ -58,9 +64,23 @@ export function getRateSnapshot(): RateSnapshot | null {
   return rateSnap
 }
 
-function updateRate(remaining: number, limit: number, bucket: string): void {
-  if (rateSnap && rateSnap.remaining === remaining && rateSnap.limit === limit) return
-  rateSnap = { remaining, limit, bucket }
+function updateRate(
+  remaining: number,
+  limit: number,
+  bucket: string,
+  resetAt = 0,
+  searchResetAt?: number,
+): void {
+  if (
+    rateSnap &&
+    rateSnap.remaining === remaining &&
+    rateSnap.limit === limit &&
+    rateSnap.resetAt === resetAt &&
+    rateSnap.searchResetAt === searchResetAt
+  ) {
+    return
+  }
+  rateSnap = { remaining, limit, bucket, resetAt, searchResetAt }
   rateListeners.forEach((l) => l())
 }
 
@@ -86,15 +106,47 @@ async function ghFetch(
 
   const remaining = res.headers.get('x-ratelimit-remaining')
   const limit = res.headers.get('x-ratelimit-limit')
+  const resetHeader = res.headers.get('x-ratelimit-reset')
+  const resetMs = resetHeader ? Number(resetHeader) * 1000 : 0
   if (remaining !== null && limit !== null) {
-    updateRate(Number(remaining), Number(limit), bucket)
+    // search 桶的 reset 要单独留住：core 与 search 的恢复时间不同，
+    // 限额提示必须给出对应桶的恢复时刻。
+    // 403 时响应头可能读不到 reset（取决于 CORS 暴露），此时保留旧值不覆盖——
+    // 丢掉就再也推不出恢复时间了。
+    const searchReset = bucket === 'search' ? resetMs || rateSnap?.searchResetAt : rateSnap?.searchResetAt
+    updateRate(
+      Number(remaining),
+      Number(limit),
+      bucket,
+      resetMs || (bucket === 'core' ? rateSnap?.resetAt : 0),
+      searchReset,
+    )
   }
 
   if (res.status === 401) throw new AuthError()
   if (res.status === 403 || res.status === 429) {
-    const reset = res.headers.get('x-ratelimit-reset')
-    const resetAt = reset ? new Date(Number(reset) * 1000).toLocaleTimeString() : ''
-    throw new RateLimitError(bucket, resetAt)
+    // 恢复时间的取值顺序（越靠前越可靠）：
+    // 1) 本次响应的 x-ratelimit-reset
+    // 2) 快照里上一次成功响应记录的 reset（同 bucket，GitHub 的 reset 对整个窗口一致）
+    // 3) retry-after 头
+    // 4) 本地推算：search 桶 1 分钟、core 桶 1 小时
+    let resetMsFinal = resetMs
+    if (!resetMsFinal) {
+      // 快照里记的同桶 reset：GitHub 的窗口对整个 bucket 一致
+      const snapReset = bucket === 'search' ? rateSnap?.searchResetAt : rateSnap?.resetAt
+      if (snapReset) resetMsFinal = snapReset
+    }
+    if (!resetMsFinal) {
+      const retryAfter = Number(res.headers.get('retry-after'))
+      if (Number.isFinite(retryAfter) && retryAfter > 0) resetMsFinal = Date.now() + retryAfter * 1000
+    }
+    if (!resetMsFinal) {
+      resetMsFinal = Date.now() + (bucket === 'search' ? 60_000 : 3_600_000)
+    }
+    const resetAt = new Date(resetMsFinal).toLocaleTimeString()
+    // 距恢复的秒数：用于倒计时提示，向上取整避免显示 0 秒
+    const retryAfterSec = Math.max(0, Math.ceil((resetMsFinal - Date.now()) / 1000))
+    throw new RateLimitError(bucket, resetAt, retryAfterSec)
   }
   return res
 }
@@ -234,9 +286,20 @@ export async function refreshRateLimit(): Promise<void> {
     })
     if (!res.ok) return
     const data = (await res.json()) as {
-      resources: { core: { remaining: number; limit: number } }
+      resources: {
+        core: { remaining: number; limit: number; reset: number }
+        search: { remaining: number; limit: number; reset: number }
+      }
     }
-    updateRate(data.resources.core.remaining, data.resources.core.limit, 'core')
+    // 页脚徽标展示 core（额度更大更直观），但 search 桶的 reset 也要留着——
+    // 搜索限额才是最容易撞到的（10 次/分钟），限额提示要用它算恢复时间。
+    updateRate(
+      data.resources.core.remaining,
+      data.resources.core.limit,
+      'core',
+      data.resources.core.reset * 1000,
+      data.resources.search.reset * 1000,
+    )
   } catch {
     /* 忽略 */
   }
