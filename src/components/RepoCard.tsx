@@ -21,14 +21,17 @@ interface Burst {
 
 const MINI_HEARTS = 7
 
-/** 跑马灯改轮播操作提示：语言/topics/星数在 meta 行已经展示过，重复滚动只是噪音 */
+/**
+ * 跑马灯改轮播操作提示。
+ * 精简到 4 条：原先 6 条里有两条与别的提示重复（"L/C/S/F 快捷键"已含 Star，
+ * "收藏保存在本地"与收藏页重复），腾出的位置给了站内闭环引导——
+ * 点话题/点头像切频道是相对 GitHub 原站的核心差异，不给提示就等于没有。
+ */
 const TIPS = [
   '双击空白处点赞 ❤️',
   '↑↓ / 滚轮 / JK 翻页',
-  'L 点赞 · C 评论 · S Star · F 收藏',
-  '⭐ Star 可同步到你的 GitHub',
-  '🔖 收藏保存在本地，刷新不丢',
-  '📖 想读文档就点「展开 README」',
+  '点 #话题 或头像，直接刷同类项目',
+  '📖 点「展开 README」免跳转看文档',
 ]
 
 export function RepoCard({
@@ -120,11 +123,27 @@ export function RepoCard({
   }, [active, likeAt])
 
   const hasBadges = showRank || !!reason || !!insight.velocity || !!insight.tier
-  // 用 repo.id 取模保证同一张卡稳定显示同两条提示，避免重渲染时闪变
-  const tipLine = `${TIPS[repo.id % TIPS.length]} · ${TIPS[(repo.id + 3) % TIPS.length]} · `
+  // 用 repo.id 取模保证同一张卡稳定显示同两条提示，避免重渲染时闪变。
+  // 偏移 +1 保证两条永远不同（4 条提示时相邻取模必然错开）。
+  const tipA = TIPS[repo.id % TIPS.length]
+  const tipB = TIPS[(repo.id + 1) % TIPS.length]
   const openAuthor = () => (onAuthor ? onAuthor(repo.owner.login) : window.open(repo.owner.html_url, '_blank'))
   const openTopic = (t: string) =>
     onTopic ? onTopic(t) : window.open(`https://github.com/topics/${t}`, '_blank')
+
+  // 跑马灯滚动一圈的距离 = 前两条提示的宽度 + 一个间隔。
+  // 提示文案随卡而变，位移必须实测后注入，否则会跳帧或回卷错位。
+  const marqueeRef = useRef<HTMLDivElement>(null)
+  const [mqShift, setMqShift] = useState<number | null>(null)
+  useEffect(() => {
+    const inner = marqueeRef.current
+    if (!inner) return
+    const spans = inner.querySelectorAll('span')
+    if (spans.length < 2) return
+    const gap = parseFloat(getComputedStyle(inner).gap) || 0
+    const w = (spans[0] as HTMLElement).offsetWidth + (spans[1] as HTMLElement).offsetWidth + gap
+    if (w > 0) setMqShift(Math.round(w))
+  }, [tipA, tipB, active])
 
   return (
     <article
@@ -203,17 +222,21 @@ export function RepoCard({
             )}
           </div>
 
-          {tipLine && (
-            <div className="sound-bar">
-              <span className="disc" />
-              <div className="marquee">
-                <div className="marquee-inner">
-                  <span>{tipLine}</span>
-                  <span>{tipLine}</span>
-                </div>
+          <div className="sound-bar">
+            <span className="disc" />
+            <div className="marquee">
+              <div
+                className="marquee-inner"
+                ref={marqueeRef}
+                style={mqShift ? ({ '--mq-shift': `${mqShift}px` } as CSSProperties) : undefined}
+              >
+                <span>{tipA}</span>
+                <span>{tipB}</span>
+                <span>{tipA}</span>
+                <span>{tipB}</span>
               </div>
             </div>
-          )}
+          </div>
         </header>
 
         <ActionBar repo={repo} active={active} onComments={() => setCommentsOpen(true)} />

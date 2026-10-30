@@ -21,3 +21,6 @@ dist-ssr
 
 # ZCode 会话产物
 .zcode/
+
+# Agent 工作区数据（非产品资产）
+.workbuddy/

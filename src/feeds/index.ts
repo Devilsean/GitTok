@@ -17,14 +17,36 @@ export interface Feed {
 export class RecommendError extends Error {}
 
 /**
- * 热门趋势流。GitHub 没有官方 Trending API，
- * 用「最近 N 天创建 + 已有一定 star」按 star 数排序来近似趋势。
+ * 热门流：GitHub 没有官方 Trending API。
+ *
+ * 取数口径用 `pushed`（最近推送时间）而非 `created`（创建时间）：
+ * - created 语义是"最近新建的仓库"，推出来全是刚建、只有几千星的新项目，
+ *   与"热门"承诺完全对不上（实测 stars:>10 与 stars:>500 返回同一批结果）；
+ * - pushed 语义是"仍在活跃维护的高星项目"，才对应用户点开「热门」时的预期。
+ * 时间窗改为推送窗口后，同一个 star 阈值才真正生效。
  */
 export function makeTrendingFeed(windowDays: number): Feed {
   const since = new Date(Date.now() - windowDays * 86_400_000).toISOString().slice(0, 10)
-  const q = `created:>${since} stars:>10`
+  const q = `pushed:>${since} stars:>2000`
   return {
     key: `trending:${windowDays}`,
+    showRank: true,
+    getPage: async (page, perPage) => {
+      const r = await searchRepos(q, page, perPage, 'stars')
+      return r.items.map((repo) => ({ repo }))
+    },
+  }
+}
+
+/**
+ * 新鲜流：最近 N 天新建的仓库。
+ * 与热门流分开成两个频道——"新"和"热"是两回事，混在一起两边都不成立。
+ */
+export function makeFreshFeed(windowDays: number): Feed {
+  const since = new Date(Date.now() - windowDays * 86_400_000).toISOString().slice(0, 10)
+  const q = `created:>${since} stars:>10`
+  return {
+    key: `fresh:${windowDays}`,
     showRank: true,
     getPage: async (page, perPage) => {
       const r = await searchRepos(q, page, perPage, 'stars')

@@ -82,10 +82,16 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
     if (status === 'ready' && items.length - activeIndex <= 5) void loadMore()
   }, [status, items.length, activeIndex, loadMore])
 
-  // 相邻卡的媒体预载：og 图 / README / 主图 / 视频首块，滑过去即秒出
+  // 媒体预载 + 形态预解析：og 图 / README / 主图 / 视频首块。
+  //
+  // 窗口取当前卡前后各 2 张（含当前）。卡片激活时若形态未就绪，
+  // 会先渲染骨架再切成主图/引言，造成跳变——预解析让缓存先于激活就绪。
+  // 窗口不宜开太大：每张卡要拉一次 README，闸门只允许 4 个并发，
+  // 开太大反而拖慢首屏。
   useEffect(() => {
-    for (const next of [items[activeIndex + 1], items[activeIndex + 2]]) {
-      if (next) void prefetchCardMedia(next.repo)
+    for (let d = -2; d <= 2; d++) {
+      const near = items[activeIndex + d]
+      if (near) void prefetchCardMedia(near.repo)
     }
   }, [items, activeIndex])
 

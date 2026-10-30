@@ -346,6 +346,58 @@ button {
 
 /* ---------- README 一句话简介卡 ---------- */
 
+/* 形态判定未完成时的骨架层：轻量渐变，不铺 og 文字卡 */
+.media-pending {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(900px 520px at 78% 12%, rgba(37, 244, 238, 0.07) 0%, transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, transparent 46%);
+  animation: pending-breathe 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes pending-breathe {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/*
+ * 纯文字仓库没有主图可铺，卡片上半部会空出一大片黑。
+ * 引言卡不绝对定位——card-inner 是铺满的 flex 列容器，直接作为 flex 子项
+ * 居中即可自然落在 caption 上方，不会因参照系错位而跑偏。
+ */
+.slide .digest-card {
+  margin: 0 auto 8px;
+  align-self: center;
+  flex-shrink: 0;
+}
+
+/*
+ * 引言卡上方的柔光晕：给纯文字卡片一个视觉重心，
+ * 避免"只有底部有东西、上半屏全黑"的失衡感。
+ */
+.slide .digest-card::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(520px, 92vw);
+  height: 320px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(
+    ellipse at center,
+    rgba(37, 244, 238, 0.14) 0%,
+    rgba(37, 244, 238, 0.05) 42%,
+    transparent 72%
+  );
+  pointer-events: none;
+  z-index: -1;
+}
+
 .digest-card {
   width: min(680px, 100%);
   background: var(--panel-strong);
@@ -958,15 +1010,22 @@ button {
 
 /* ---------- 覆盖层 chip ---------- */
 
+/*
+ * chip 栏与卡片右上角的「展开 README」按钮在同一水平带。
+ * 原来只有 3 个时间窗 chip 时宽度够窄不冲突；加了「热门/新鲜」口径切换后
+ * chipbar 变宽并被 translateX(-50%) 居中，右侧溢出压到按钮上——
+ * 按钮被 chip 盖住点不到（回归实测：elementFromPoint 落在 chip 上）。
+ * 改为靠左排列并给右侧按钮留出真实空间，彻底避开重叠。
+ */
 .overlay-top {
   position: absolute;
   top: 70px;
   left: 0;
   right: 0;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   z-index: 20;
-  padding: 0 100px;
+  padding: 0 172px 0 44px;
   pointer-events: none;
 }
 
@@ -1441,7 +1500,7 @@ button {
 
   .overlay-top {
     top: 64px;
-    padding: 0 16px;
+    padding: 0 152px 0 16px;
   }
 
   .user-name {
@@ -1860,7 +1919,7 @@ button {
   position: absolute;
   top: 64px;
   right: 20px;
-  z-index: 3;
+  z-index: 31;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1985,6 +2044,15 @@ button {
   background: rgba(254, 44, 85, 0.16);
 }
 
+/* 口径切换与时间窗之间的分隔：两组 chip 视觉上要能分辨 */
+.chip-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
 .chip-grid .chip.active::after {
   display: none;
 }
@@ -2018,18 +2086,30 @@ button {
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
 }
 
+/*
+ * 跑马灯内容：两条提示各重复两次（tipA tipB tipA tipB）。
+ * 位移距离由 JS 按实际内容宽度注入（--mq-shift）：
+ * 提示文案随卡变化，固定像素会跳帧或回卷错位。
+ * 默认值仅作首帧兜底，mount 后即被覆盖。
+ */
 .marquee-inner {
   display: inline-flex;
+  align-items: center;
+  gap: 28px;
   white-space: nowrap;
   font-size: 13.5px;
   color: rgba(255, 255, 255, 0.92);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.65);
-  animation: marquee 16s linear infinite;
+  animation: marquee 26s linear infinite;
+}
+
+.marquee-inner > span {
+  flex-shrink: 0;
 }
 
 @keyframes marquee {
   to {
-    transform: translateX(-50%);
+    transform: translateX(calc(var(--mq-shift, 380px) * -1));
   }
 }
 

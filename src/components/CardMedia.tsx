@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { getReadme } from '../api/github'
 import type { Repo } from '../api/types'
 import { cleanReadme, truncate } from '../utils/format'
 import { extractIntro, introDuplicatesDescription } from '../utils/insights'
-import { extractHeroImage, extractHeroVideo, ogImage } from '../utils/media'
-import { prefetchVideo, preloadImage } from '../utils/mediaCache'
+import { ogImage } from '../utils/media'
+import {
+  getMediaPlan,
+  prefetchVideo,
+  preloadImage,
+  resolveMediaPlan,
+} from '../utils/mediaCache'
 
 const FULL_MAX_CHARS = 6000
 const REDUCED_MOTION =
@@ -28,10 +32,11 @@ interface Layer {
  */
 export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
   const [content, setContent] = useState<string | null | undefined>(undefined)
-  const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState<string[]>([])
   const [muted, setMuted] = useState(true)
+  // 媒体形态（video / hero / og / 是否纯文字）——预载时已判定并缓存，这里只读
+  const [plan, setPlan] = useState(() => getMediaPlan(repo.full_name))
   // shown = 正在展示的一层；fading = 交叉淡入期间垫在下方的旧一层
   const [shown, setShown] = useState<Layer | null>(null)
   const [fading, setFading] = useState<Layer | null>(null)
@@ -39,36 +44,60 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
+    // 换卡时先读缓存：预载过的卡直接拿到形态，无需等待 README
+    setPlan(getMediaPlan(repo.full_name))
+    setBroken([])
+    setShown(null)
+    setFading(null)
+    shownRef.current = null
+  }, [repo.full_name])
+
+  // 形态解析：
+  // - 缓存命中：直接用（预解析已就绪，滑到这里即秒出）
+  // - 缓存未命中且本卡是当前卡：主动解析，保证当前卡一定有内容
+  // - 缓存未命中且非当前卡：留给预载窗口处理，本卡先停在骨架态
+  useEffect(() => {
+    const cached = getMediaPlan(repo.full_name)
+    if (cached) {
+      setPlan(cached)
+      setContent(cached.readme)
+      return
+    }
     if (!active) return
     let alive = true
-    setFailed(false)
-    setOpen(false)
-    // api 层有会话缓存：相邻卡预取过的话这里立即返回
-    getReadme(repo.full_name, repo.default_branch)
-      .then((md) => {
-        if (alive) setContent(md)
-      })
-      .catch(() => {
-        if (alive) setFailed(true)
-      })
+    void resolveMediaPlan(repo).then((p) => {
+      if (!alive) return
+      setPlan(p)
+      setContent(p.readme)
+    })
     return () => {
       alive = false
     }
-  }, [active, repo.full_name, repo.default_branch])
+  }, [active, repo])
+
+  // 激活时才做的收尾：收起已展开的 README 面板
+  useEffect(() => {
+    if (!active) return
+    setOpen(false)
+  }, [active, repo.full_name])
 
   function markBroken(src: string) {
     setBroken((prev) => (prev.includes(src) ? prev : [...prev, src]))
   }
 
   const og = ogImage(repo.full_name)
-  const readmeHero = content ? extractHeroImage(content, repo) : null
-  const readmeVideo = content ? extractHeroVideo(content, repo) : null
+  // 形态来自缓存的判定结果：预载过的相邻卡无需再等 README
+  const readmeHero = plan?.hero ?? null
+  const readmeVideo = plan?.video ?? null
   // README 存在但没有任何可用媒体 → 纯文字仓库，走简介引言排版（不显示 og 文字卡）
   const textOnly = !!content && !readmeHero && !readmeVideo
+  // 形态尚未判定完成（README 还在路上）：先不铺任何一层，
+  // 避免 og 占位图抢先出现、随后再切成主图造成二次跳变。
+  const planReady = plan !== null
 
   // 媒体回退链：demo 视频 → README 主图 → 社交预览图
   const chain: Layer[] = []
-  if (!textOnly) {
+  if (planReady && !textOnly) {
     if (readmeVideo && !broken.includes(readmeVideo)) chain.push({ src: readmeVideo, kind: 'video' })
     if (readmeHero && !broken.includes(readmeHero)) chain.push({ src: readmeHero, kind: 'cover' })
     if (!broken.includes(og)) chain.push({ src: og, kind: 'og' })
@@ -213,6 +242,12 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
     )
   }
 
+  // 形态判定尚未完成：给一层轻量骨架，避免整卡空白跳一下。
+  // 这里刻意不铺 og 图——og 是"仓库名+简介"文字卡，抢先出现再被替换就是二次跳变。
+  if (!planReady) {
+    return <div className="media-pending" aria-hidden="true" />
+  }
+
   if (content) {
     const intro = extractIntro(content)
     if (intro && !introDuplicatesDescription(intro, repo.description)) {
@@ -229,6 +264,17 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
     }
   }
 
-  if (failed) return null
+  // 形态已判定、但既无 README 可展示也无主图（仓库确实没有 README）：
+  // 退回社交预览图兜底，而不是留一张空白卡。
+  if (!broken.includes(og)) {
+    return (
+      <div className="slide-media og-mode">
+        <img className="m-img m-blur" src={og} alt="" aria-hidden="true" />
+        <img className="m-img m-contain loaded" src={og} alt={`${repo.full_name} 预览图`} />
+        <div className="media-scrim" />
+      </div>
+    )
+  }
+
   return null
 }

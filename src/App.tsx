@@ -10,6 +10,7 @@ import { TabBar, type TabId } from './components/TabBar'
 import { Toaster } from './components/Toaster'
 import { TopBar } from './components/TopBar'
 import {
+  makeFreshFeed,
   makeLanguageFeed,
   makeRecommendFeed,
   makeSearchFeed,
@@ -22,10 +23,14 @@ const TRENDING_WINDOWS: { label: string; days: number }[] = [
   { label: '近三月', days: 90 },
 ]
 
+/** 热门口径：hot=仍在活跃维护的高星项目；fresh=最近新建的新项目 */
+type TrendMode = 'hot' | 'fresh'
+
 const TAB_IDS: TabId[] = ['trending', 'language', 'search', 'recommend', 'mine']
 
 interface SavedSession {
   tab?: TabId
+  trendMode?: TrendMode
   trendDays?: number
   langSel?: { kind: 'language' | 'topic' | 'author'; value: string } | null
   keyword?: string
@@ -36,6 +41,7 @@ function loadSession(): SavedSession {
     const s = JSON.parse(localStorage.getItem('gittok_session') ?? '{}') as SavedSession
     return {
       tab: s.tab && TAB_IDS.includes(s.tab) ? s.tab : undefined,
+      trendMode: s.trendMode === 'fresh' ? 'fresh' : undefined,
       trendDays: TRENDING_WINDOWS.some((w) => w.days === s.trendDays) ? s.trendDays : undefined,
       langSel:
         s.langSel &&
@@ -54,6 +60,7 @@ function Shell() {
   const { user, setLoginOpen } = useAuth()
   const saved = useMemo(loadSession, [])
   const [tab, setTab] = useState<TabId>(saved.tab ?? 'trending')
+  const [trendMode, setTrendMode] = useState<TrendMode>(saved.trendMode ?? 'hot')
   const [trendDays, setTrendDays] = useState(saved.trendDays ?? 7)
   const [langSel, setLangSel] = useState<{ kind: 'language' | 'topic' | 'author'; value: string } | null>(
     saved.langSel ?? null,
@@ -72,16 +79,22 @@ function Shell() {
     setLangSel({ kind: 'author', value: login })
   }
 
-  // 记住本次会话选择（tab / 时间窗 / 频道 / 搜索词），刷新后接着刷
+  // 记住本次会话选择（tab / 口径 / 时间窗 / 频道 / 搜索词），刷新后接着刷
   useEffect(() => {
-    localStorage.setItem('gittok_session', JSON.stringify({ tab, trendDays, langSel, keyword }))
-  }, [tab, trendDays, langSel, keyword])
+    localStorage.setItem(
+      'gittok_session',
+      JSON.stringify({ tab, trendMode, trendDays, langSel, keyword }),
+    )
+  }, [tab, trendMode, trendDays, langSel, keyword])
 
   useEffect(() => {
     void refreshRateLimit()
   }, [])
 
   const trendingFeed = useMemo(() => makeTrendingFeed(trendDays), [trendDays])
+  const freshFeed = useMemo(() => makeFreshFeed(trendDays), [trendDays])
+  // 热门/新鲜共用一个 FeedViewer 槽位，切换口径时靠 feed.key 变化重置
+  const activeTrendFeed = trendMode === 'hot' ? trendingFeed : freshFeed
   const langFeed = useMemo(
     () => (langSel ? makeLanguageFeed(langSel.kind, langSel.value) : null),
     [langSel],
@@ -101,20 +114,35 @@ function Shell() {
 
       <main className="stage">
         <FeedViewer
-          feed={trendingFeed}
+          feed={activeTrendFeed}
           active={tab === 'trending'}
           onTopic={openTopic}
           onAuthor={openAuthor}
           overlay={
             <div className="overlay-top">
               <div className="chipbar">
+                <button
+                  className={`chip ${trendMode === 'hot' ? 'active' : ''}`}
+                  onClick={() => setTrendMode('hot')}
+                  title="仍在活跃维护的高星项目"
+                >
+                  🔥 热门
+                </button>
+                <button
+                  className={`chip ${trendMode === 'fresh' ? 'active' : ''}`}
+                  onClick={() => setTrendMode('fresh')}
+                  title="最近新建的仓库"
+                >
+                  🌱 新鲜
+                </button>
+                <span className="chip-sep" />
                 {TRENDING_WINDOWS.map((w) => (
                   <button
                     key={w.days}
                     className={`chip ${trendDays === w.days ? 'active' : ''}`}
                     onClick={() => setTrendDays(w.days)}
                   >
-                    🔥 {w.label}
+                    {trendMode === 'hot' ? '🕐' : '📅'} {w.label}
                   </button>
                 ))}
               </div>

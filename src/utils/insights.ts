@@ -28,6 +28,45 @@ export function getInsight(repo: Repo): RepoInsight {
 }
 
 /**
+ * 常见 HTML 实体解码。README 里 `&` `&copy;` `&nbsp;` 这类实体很常见，
+ * 不解码就会在引言里露出 `&` 这样的原文。
+ */
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  copy: '©',
+  reg: '®',
+  hellip: '…',
+  mdash: '—',
+  ndash: '–',
+  laquo: '«',
+  raquo: '»',
+  middot: '·',
+  bull: '•',
+  times: '×',
+  trade: '™',
+}
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, code: string) => {
+    if (code.startsWith('#')) {
+      const num = code[1] === 'x' || code[1] === 'X'
+        ? parseInt(code.slice(2), 16)
+        : parseInt(code.slice(1), 10)
+      return Number.isFinite(num) && num > 0 && num < 0x110000
+        ? String.fromCodePoint(num)
+        : m
+    }
+    const hit = ENTITIES[code.toLowerCase()]
+    return hit ?? m
+  })
+}
+
+/**
  * 从 README 提取一句话简介：取第一段"像人话"的内容
  * （跳过代码块、纯标题、列表/表格/引用块、导航链接行，短于 24 字的也不算）。
  */
@@ -37,12 +76,21 @@ export function extractIntro(md: string, max = 220): string {
   for (const raw of cleaned.split(/\n{2,}/)) {
     // markdown 行内语法先转纯文本
     let block = raw
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1') // 图片语法：留 alt 文字
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // 链接语法：留链接文字
       .replace(/[*_`]+/g, '')
       .trim()
     if (!block || block.startsWith('```')) continue
     if (/^#{1,6}\s/.test(block) && !block.includes('\n')) continue
     if (/^[-*|>]/.test(block)) continue
+    // 残留的 markdown 链接（嵌套/转义导致上面的替换没吃干净的）
+    block = block.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    // 裸 URL：引言里出现长链接可读性很差
+    block = block.replace(/https?:\/\/\S+/g, '')
+    // HTML 实体解码（& &copy; &#160; 等）
+    block = decodeEntities(block)
+    // 去掉残留的分隔符与空白，让引言读起来是完整的一句话
+    block = block.replace(/[|;]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
     // 块内混入标题（清洗后段落合并的兜底）：截断到标题处
     const headingAt = block.search(/#{1,6}\s/)
     if (headingAt > 0) block = block.slice(0, headingAt).trim()
