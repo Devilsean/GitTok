@@ -2114,12 +2114,17 @@ button {
   animation: spin 3.5s linear infinite;
 }
 
+/*
+ * 窗口要能容下"一条完整提示"，否则滚动时永远只露出半句话的碎片。
+ * mask 两端各留 5%（原来 8% 吃掉太多有效宽度）。
+ * 桌面 360px、手机 62vw；配合 RepoCard 里刻意写短的提示文案。
+ */
 .marquee {
-  width: 300px;
-  max-width: 56vw;
+  width: 360px;
+  max-width: 62vw;
   overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
 }
 
 /*

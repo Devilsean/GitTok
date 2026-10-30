@@ -227,12 +227,19 @@ export async function getReadme(fullName: string, branch?: string): Promise<stri
 }
 
 /** raw 直链并行尝试常见文件名；全部 404 / 网络失败返回 null，由调用方回退 API */
+// raw 直链单次尝试的超时。raw 域名在部分网络/代理下会「假死」——不是快速失败
+// 而是挂到 TCP 超时（实测 15s+），若不设上限，一次挂起会长期占住并发闸门，
+// 整页卡片全停在骨架态。超时后立刻回退到 API 端点，宁可多花一次配额。
+const RAW_TIMEOUT_MS = 2500
+
 async function rawReadme(fullName: string, branch: string): Promise<string | null> {
   const names = ['README.md', 'readme.md']
   const results = await Promise.all(
     names.map(async (name) => {
       try {
-        const res = await fetch(`https://raw.githubusercontent.com/${fullName}/${branch}/${name}`)
+        const res = await fetch(`https://raw.githubusercontent.com/${fullName}/${branch}/${name}`, {
+          signal: AbortSignal.timeout(RAW_TIMEOUT_MS),
+        })
         if (!res.ok) return null
         const text = await res.text()
         // 过短的内容多半是占位文件，交给 API 精确处理
