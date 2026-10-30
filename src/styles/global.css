@@ -98,7 +98,21 @@ button {
 .slide-center {
   display: grid;
   place-items: center;
+  /*
+   * 居中 + 可滚动：触摸设备上 chip 放大到 44px 后，语言/主题列表会超出
+   * 一屏高度。用 safe center 让"内容不满时居中、超出时从顶部开始并滚动"，
+   * 否则超出的选项会被 100dvh 截断且永远够不到。
+   */
+  align-content: safe center;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   padding: 90px 24px 130px;
+}
+
+/* 与全站一致隐藏滚动条：底部露出的半个 chip 本身就是"还能滚"的提示 */
+.slide-center::-webkit-scrollbar {
+  display: none;
 }
 
 .card-inner {
@@ -2129,6 +2143,17 @@ button {
   flex-shrink: 0;
 }
 
+/*
+ * 两条提示之间加一个可见分隔符。
+ * 窄屏滚动窗口只有 200px 左右，会同时露出上一条的尾部与下一条的头部，
+ * 没有分隔就读成一串乱码（"免跳转看文档双击空白处点赞"）。
+ */
+.marquee-inner > span::after {
+  content: '·';
+  margin-left: 26px;
+  opacity: 0.45;
+}
+
 @keyframes marquee {
   to {
     transform: translateX(calc(var(--mq-shift, 380px) * -1));
@@ -2223,4 +2248,57 @@ button {
 
 .owner-link {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+}
+
+/* ---------- 触摸设备：交互目标至少 44px ---------- */
+
+/*
+ * 只用 (pointer: coarse) 生效，桌面保持紧凑外观。
+ * 话题标签原本高 24px、顶部 chip 29px、README 按钮 30px，远低于
+ * Apple HIG / Material 的 44px 建议值——手机上点选经常落空。
+ * 这些正是「点话题切频道」「展开 README」的入口，点不中就等于没有。
+ */
+@media (pointer: coarse) {
+  .topic,
+  .owner-chip,
+  .chipbar .chip,
+  .chip-grid .chip,
+  .media-readme-btn,
+  .media-mini-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+  }
+
+  .topic {
+    padding: 0 14px;
+  }
+
+  .chipbar .chip,
+  .chip-grid .chip {
+    padding: 0 15px;
+  }
+
+  /* 圆形迷你按钮要两个方向都撑开 */
+  .media-mini-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .media-readme-btn {
+    padding: 0 14px;
+  }
+}
+
+/* ---------- chip 栏溢出提示 ---------- */
+
+/*
+ * 窄屏（390px）下 chip 栏只能显示前 3 个，后面的「本月 / 近三月」需要横向
+ * 滚动才能看到，但原本没有任何可滚动的视觉线索——用户会以为时间窗只有「本周」。
+ * 由 JS 在溢出时加 .is-scrollable，右缘渐隐提示「还有内容」。
+ */
+.chipbar.is-scrollable {
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%);
 }

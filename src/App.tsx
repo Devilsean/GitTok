@@ -91,6 +91,19 @@ function Shell() {
     void refreshRateLimit()
   }, [])
 
+  // chip 栏溢出时打标记，让右缘渐隐提示「还能横向滚动」。
+  // 窄屏上不加这层提示，用户会以为时间窗只有「本周」。
+  useEffect(() => {
+    const sync = () => {
+      document.querySelectorAll<HTMLElement>('.chipbar').forEach((el) => {
+        el.classList.toggle('is-scrollable', el.scrollWidth > el.clientWidth + 1)
+      })
+    }
+    sync()
+    window.addEventListener('resize', sync)
+    return () => window.removeEventListener('resize', sync)
+  }, [tab, trendMode, trendDays, langSel, keyword])
+
   const trendingFeed = useMemo(() => makeTrendingFeed(trendDays), [trendDays])
   const freshFeed = useMemo(() => makeFreshFeed(trendDays), [trendDays])
   // 热门/新鲜共用一个 FeedViewer 槽位，切换口径时靠 feed.key 变化重置

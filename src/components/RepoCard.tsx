@@ -131,18 +131,18 @@ export function RepoCard({
   const openTopic = (t: string) =>
     onTopic ? onTopic(t) : window.open(`https://github.com/topics/${t}`, '_blank')
 
-  // 跑马灯滚动一圈的距离 = 前两条提示的宽度 + 一个间隔。
-  // 提示文案随卡而变，位移必须实测后注入，否则会跳帧或回卷错位。
+  // 跑马灯滚动一圈的距离 = 第 3 个 span 与第 1 个的横向间距。
+  // 直接用实测位置差而不是「两段文字宽度 + 一个 gap」：
+  // 4 个 span 的真实周期是 A+gap+B+gap，公式漏算一个 gap 会让循环每圈错位。
   const marqueeRef = useRef<HTMLDivElement>(null)
   const [mqShift, setMqShift] = useState<number | null>(null)
   useEffect(() => {
     const inner = marqueeRef.current
     if (!inner) return
     const spans = inner.querySelectorAll('span')
-    if (spans.length < 2) return
-    const gap = parseFloat(getComputedStyle(inner).gap) || 0
-    const w = (spans[0] as HTMLElement).offsetWidth + (spans[1] as HTMLElement).offsetWidth + gap
-    if (w > 0) setMqShift(Math.round(w))
+    if (spans.length < 3) return
+    const d = spans[2].getBoundingClientRect().left - spans[0].getBoundingClientRect().left
+    if (d > 0) setMqShift(Math.round(d))
   }, [tipA, tipB, active])
 
   return (
