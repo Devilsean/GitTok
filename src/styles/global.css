@@ -562,6 +562,8 @@ button {
 
 .readme-panel {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: min(760px, 100%);
   max-height: 44dvh;
   overflow: hidden;
@@ -585,12 +587,32 @@ button {
   background: rgba(13, 17, 23, 0.6);
 }
 
+/*
+ * README 正文自己就是滚动容器——不能只靠父级截断。
+ * 面板曾经是 overflow:hidden 且正文不可滚，桌面端靠 JS 的 scrollBy 程序化滚动
+ * 看起来正常，但触摸手势根本滚不动正文，于是冒泡到 .viewer 被 scroll-snap
+ * 当成翻页，手机上一读文档就跳走。
+ */
 .readme {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 14px 18px 18px;
   font-size: 14px;
   line-height: 1.65;
   color: #c4cfd9;
   overflow-wrap: break-word;
+}
+
+.readme::-webkit-scrollbar {
+  width: 6px;
+}
+
+.readme::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
 }
 
 .readme h1,

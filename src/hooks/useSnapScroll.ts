@@ -8,17 +8,23 @@ interface Options {
   enabled: boolean
 }
 
-/** 事件目标所在活动卡片里展开的 README 面板（没有则 null） */
+/**
+ * 事件目标所在活动卡片里展开的 README 滚动容器（没有则 null）。
+ * 返回的是 `.readme` 而非 `.readme-panel`——正文才是真正的滚动容器，
+ * 面板本身 overflow:hidden 不可滚。
+ */
 function findOpenReadme(target: EventTarget | null): HTMLElement | null {
   const slide = (target as HTMLElement | null)?.closest?.('.slide') as HTMLElement | null
   if (!slide || !slide.classList.contains('active')) return null
-  return slide.querySelector('.readme-panel.open')
+  const panel = slide.querySelector('.readme-panel.open')
+  return (panel?.querySelector('.readme') as HTMLElement | null) ?? null
 }
 
 function openReadmeInActiveSlide(): { slide: HTMLElement; panel: HTMLElement } | null {
   const slide = document.querySelector('.slide.active') as HTMLElement | null
-  const panel = slide?.querySelector('.readme-panel.open') as HTMLElement | null
-  return slide && panel ? { slide, panel } : null
+  const panel = slide?.querySelector('.readme-panel.open')
+  const scroller = panel?.querySelector('.readme') as HTMLElement | null
+  return slide && panel && scroller ? { slide, panel: scroller } : null
 }
 
 /** 面板在 dir 方向上是否还能滚（2px 容差） */
