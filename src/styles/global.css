@@ -358,6 +358,14 @@ button {
   color: #8ff5f1;
 }
 
+/* 增速徽标：近 7 天新增 Star。红色 = 涨（中文用户读"涨"第一反应是红） */
+.pill.growth {
+  background: rgba(254, 44, 85, 0.14);
+  border: 1px solid rgba(254, 44, 85, 0.45);
+  color: #ff9db1;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- README 一句话简介卡 ---------- */
 
 /* 形态判定未完成时的骨架层：轻量渐变，不铺 og 文字卡 */
@@ -1477,6 +1485,15 @@ button {
   min-height: 2.6em;
 }
 
+/* 迷你卡片的增速行 */
+.mini-growth {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ff9db1;
+  font-variant-numeric: tabular-nums;
+  margin-top: -2px;
+}
+
 .mini-meta {
   font-size: 12.5px;
   color: var(--muted);
@@ -2220,6 +2237,7 @@ button {
 .pill.tier-legend,
 .pill.tier-hot,
 .pill.tier-new,
+.pill.growth,
 .pill.reason {
   background: rgba(2, 6, 12, 0.62);
   backdrop-filter: blur(6px);
@@ -2240,6 +2258,10 @@ button {
 
 .pill.tier-new {
   border: 1px solid rgba(37, 244, 238, 0.5);
+}
+
+.pill.growth {
+  border: 1px solid rgba(254, 44, 85, 0.55);
 }
 
 .pill.reason {

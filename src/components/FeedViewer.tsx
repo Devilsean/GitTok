@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useFeed } from '../hooks/useFeed'
 import { useSnapScroll } from '../hooks/useSnapScroll'
 import type { Feed } from '../feeds'
+import { prefetchGrowth } from '../utils/growth'
 import { prefetchCardMedia } from '../utils/mediaCache'
 import { bumpSeen } from '../utils/seen'
 import { RepoCard } from './RepoCard'
@@ -136,6 +137,20 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
     }
   }, [items, activeIndex])
 
+  // 增速预取窗口：只提前 1 张。
+  //
+  // 窗口开大没有意义——每个仓库每天只查一次，成本按"看过的不同仓库数"计，
+  // 预取窗口只是把请求提前，不会变多（但会为跳过的仓库白花配额）。
+  // 提前 1 张的意义是：徽标在卡片变成激活卡之前就已经渲染好，
+  // 不会在用户注视下突然冒出来造成跳动。
+  useEffect(() => {
+    if (!feed?.showGrowth) return
+    for (let d = 0; d <= 1; d++) {
+      const near = items[activeIndex + d]
+      if (near) void prefetchGrowth(near.repo.full_name)
+    }
+  }, [items, activeIndex, feed?.showGrowth])
+
   // 翻页时短暂显示"第 N 个"，1.6s 后淡出
   useEffect(() => {
     if (!active || items.length === 0) return
@@ -227,6 +242,7 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
             active={active && i === activeIndex}
             index={i}
             showRank={feed?.showRank ?? false}
+            showGrowth={feed?.showGrowth ?? false}
             onTopic={onTopic}
             onAuthor={onAuthor}
           />

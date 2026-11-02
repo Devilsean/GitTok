@@ -1,10 +1,54 @@
 import { useState } from 'react'
+import { useStarGrowth } from '../hooks/useStarGrowth'
 import { formatCount } from '../utils/format'
 import { ogImage } from '../utils/media'
 import { pushToast } from '../utils/toast'
 import { useLocalList } from '../utils/store'
 
 type Sub = 'marks' | 'likes'
+
+/** 迷你卡片：单独一个组件才能给每张卡挂自己的增速订阅 */
+function MiniCard({
+  repo,
+  onRemove,
+}: {
+  repo: import('../api/types').Repo
+  onRemove: () => void
+}) {
+  const growth = useStarGrowth(repo.full_name, true)
+  const growthValue = typeof growth === 'number' && growth >= 10 ? growth : null
+  return (
+    <div className="mini-card">
+      <img className="mini-og" src={ogImage(repo.full_name)} alt={`${repo.full_name} 预览图`} loading="lazy" />
+      <div className="mini-head">
+        <img src={repo.owner.avatar_url} className="avatar-s" alt={repo.owner.login} loading="lazy" />
+        <a href={repo.html_url} target="_blank" rel="noreferrer">
+          {repo.full_name}
+        </a>
+      </div>
+      <p className="mini-desc">{repo.description ?? '（无描述）'}</p>
+      <div className="mini-meta">
+        ⭐ {repo.stargazers_count.toLocaleString()}
+        {repo.language ? ` · ${repo.language}` : ''}
+        {' · '}
+        {formatCount(repo.forks_count)} forks
+      </div>
+      {growthValue !== null && (
+        <div className="mini-growth" title="最近 7 天新增 Star 数（GitHub 官方周度数据）">
+          📈 近7天 +{formatCount(growthValue)}
+        </div>
+      )}
+      <div className="mini-actions">
+        <a className="btn small" href={repo.html_url} target="_blank" rel="noreferrer">
+          打开 ↗
+        </a>
+        <button className="btn small" onClick={onRemove}>
+          移除
+        </button>
+      </div>
+    </div>
+  )
+}
 
 export function CollectionPanel() {
   const likes = useLocalList('gittok_likes')
@@ -43,41 +87,14 @@ export function CollectionPanel() {
       ) : (
         <div className="cards-grid">
           {list.map(({ repo }) => (
-            <div key={repo.id} className="mini-card">
-              <img
-                className="mini-og"
-                src={ogImage(repo.full_name)}
-                alt={`${repo.full_name} 预览图`}
-                loading="lazy"
-              />
-              <div className="mini-head">
-                <img src={repo.owner.avatar_url} className="avatar-s" alt={repo.owner.login} loading="lazy" />
-                <a href={repo.html_url} target="_blank" rel="noreferrer">
-                  {repo.full_name}
-                </a>
-              </div>
-              <p className="mini-desc">{repo.description ?? '（无描述）'}</p>
-              <div className="mini-meta">
-                ⭐ {repo.stargazers_count.toLocaleString()}
-                {repo.language ? ` · ${repo.language}` : ''}
-                {' · '}
-                {formatCount(repo.forks_count)} forks
-              </div>
-              <div className="mini-actions">
-                <a className="btn small" href={repo.html_url} target="_blank" rel="noreferrer">
-                  打开 ↗
-                </a>
-                <button
-                  className="btn small"
-                  onClick={() => {
-                    store.remove(repo.id)
-                    pushToast('已移除')
-                  }}
-                >
-                  移除
-                </button>
-              </div>
-            </div>
+            <MiniCard
+              key={repo.id}
+              repo={repo}
+              onRemove={() => {
+                store.remove(repo.id)
+                pushToast('已移除')
+              }}
+            />
           ))}
         </div>
       )}

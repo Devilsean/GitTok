@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useStarGrowth } from '../hooks/useStarGrowth'
 import type { FeedItem } from '../feeds'
-import { timeAgo } from '../utils/format'
+import { formatCount, timeAgo } from '../utils/format'
 import { buzz } from '../utils/haptics'
 import { getInsight } from '../utils/insights'
 import { langColor } from '../utils/langColors'
@@ -39,6 +40,7 @@ export function RepoCard({
   active,
   index,
   showRank,
+  showGrowth,
   onTopic,
   onAuthor,
 }: {
@@ -46,6 +48,8 @@ export function RepoCard({
   active: boolean
   index: number
   showRank: boolean
+  /** 是否展示「近 7 天涨星」徽标（仅热门/新鲜流开启） */
+  showGrowth?: boolean
   /** 点话题标签：站内切入对应频道流（TikTok 式 hashtag 闭环） */
   onTopic?: (topic: string) => void
   /** 点作者：站内切入该作者的仓库流 */
@@ -54,6 +58,9 @@ export function RepoCard({
   const { repo, reason } = item
   const color = langColor(repo.language)
   const insight = getInsight(repo)
+  // 真实增速（近 7 天新增星数，官方周度端点）。
+  // undefined = 还在加载，null = 该仓库没有周度数据，数字 = 真实增量
+  const growth = useStarGrowth(repo.full_name, active && !!showGrowth)
   const [bursts, setBursts] = useState<Burst[]>([])
   const burstSeq = useRef(0)
   const [commentsOpen, setCommentsOpen] = useState(false)
@@ -122,7 +129,21 @@ export function RepoCard({
     return () => window.removeEventListener('keydown', onKey)
   }, [active, likeAt])
 
-  const hasBadges = showRank || !!reason || !!insight.velocity || !!insight.tier
+  // 增速徽标：只在「近 7 天涨星 ≥ 10」时显示。
+  // 阈值不是为了好看——低于 10 个星的周增量在噪声范围内，
+  // 显示「近 7 天 +2★」会让用户以为是 2000。
+  const growthValue = showGrowth && typeof growth === 'number' && growth >= 10 ? growth : null
+  // 有真实增速时，压掉推算出来的 velocity 徽标。
+  //
+  // insight.velocity 是「总星数 ÷ 仓库年龄」算出来的，对老仓库是失真数字：
+  // 一个 2019 年的 50 万星仓库，摊到 7 年就是日均 +195，
+  // 而它本周可能只涨了 30 个。真实周增量在场时，两个数字同时出现只会互相打架。
+  // 拿不到真实数据时才退回推算值——宁可粗略，也不要给一个看起来精确的假数。
+  const velocity = growthValue !== null ? undefined : insight.velocity
+  // tier 徽标（万星俱乐部 / 本周黑马…）保留：它答的是「多大/多新」，
+  // 增速答的是「现在多快」，两者是不同的信息，不该互相挤掉。
+  const tier = insight.tier
+  const hasBadges = showRank || !!reason || !!velocity || !!tier || growthValue !== null
   // 用 repo.id 取模保证同一张卡稳定显示同两条提示，避免重渲染时闪变。
   // 偏移 +1 保证两条永远不同（4 条提示时相邻取模必然错开）。
   const tipA = TIPS[repo.id % TIPS.length]
@@ -166,8 +187,13 @@ export function RepoCard({
             <div className="hook-badges">
               {showRank && <span className="pill rank">#{index + 1}</span>}
               {reason && <span className="pill reason">✨ {reason}</span>}
-              {insight.velocity && <span className="pill vel">🔥 {insight.velocity}</span>}
-              {insight.tier && <span className={`pill tier-${insight.tier.kind}`}>{insight.tier.label}</span>}
+              {velocity && <span className="pill vel">🔥 {velocity}</span>}
+              {growthValue !== null && (
+                <span className="pill growth" title="最近 7 天新增 Star 数（GitHub 官方周度数据）">
+                  📈 近7天 +{formatCount(growthValue)}
+                </span>
+              )}
+              {tier && <span className={`pill tier-${tier.kind}`}>{tier.label}</span>}
             </div>
           )}
 

@@ -12,6 +12,14 @@ export interface Feed {
   getPage: (page: number, perPage: number) => Promise<FeedItem[]>
   /** 是否展示 #N 排名徽标（搜索/推荐流的顺序无排名意义，不展示） */
   showRank?: boolean
+  /**
+   * 是否展示「近 7 天涨星」徽标。
+   *
+   * 只在热门/新鲜流开：这两个频道的卖点就是"热"，存量 star 表达不了热度。
+   * 语言/话题/作者/搜索流里用户是"找特定东西"，星数增量对该决策无帮助，
+   * 而每张卡一次 core 请求不便宜（未登录 60 次/小时），没必要浪费。
+   */
+  showGrowth?: boolean
 }
 
 export class RecommendError extends Error {}
@@ -31,6 +39,7 @@ export function makeTrendingFeed(windowDays: number): Feed {
   return {
     key: `trending:${windowDays}`,
     showRank: true,
+    showGrowth: true,
     getPage: async (page, perPage) => {
       const r = await searchRepos(q, page, perPage, 'stars')
       return r.items.map((repo) => ({ repo }))
@@ -48,6 +57,7 @@ export function makeFreshFeed(windowDays: number): Feed {
   return {
     key: `fresh:${windowDays}`,
     showRank: true,
+    showGrowth: true,
     getPage: async (page, perPage) => {
       const r = await searchRepos(q, page, perPage, 'stars')
       return r.items.map((repo) => ({ repo }))

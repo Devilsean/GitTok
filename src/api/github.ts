@@ -56,6 +56,14 @@ export interface RateSnapshot {
   /** core 桶额度（60 次/小时），放 tooltip 里补充说明 */
   coreRemaining?: number
   coreLimit?: number
+  /**
+   * core 桶的恢复时间戳（毫秒）。
+   *
+   * 必须单独存：展示位（resetAt）已经是 search 桶的了，
+   * core 和 search 的窗口长度不同（1 小时 vs 1 分钟），
+   * 拿 search 的 reset 去推 core 的恢复时间会算错。
+   */
+  coreResetAt?: number
   /** search 桶的恢复时间戳（毫秒）；未知时为 0。限额提示需要它——搜索限额 1 分钟就恢复 */
   searchResetAt?: number
 }
@@ -85,6 +93,7 @@ function updateRate(
   searchResetAt?: number,
   coreRemaining?: number,
   coreLimit?: number,
+  coreResetAt?: number,
 ): void {
   if (
     rateSnap &&
@@ -93,7 +102,8 @@ function updateRate(
     rateSnap.resetAt === resetAt &&
     rateSnap.searchResetAt === searchResetAt &&
     rateSnap.coreRemaining === coreRemaining &&
-    rateSnap.coreLimit === coreLimit
+    rateSnap.coreLimit === coreLimit &&
+    rateSnap.coreResetAt === coreResetAt
   ) {
     return
   }
@@ -105,6 +115,7 @@ function updateRate(
     searchResetAt,
     coreRemaining,
     coreLimit,
+    coreResetAt,
   }
   rateListeners.forEach((l) => l())
 }
@@ -149,6 +160,7 @@ async function ghFetch(
         searchReset,
         rateSnap?.coreRemaining,
         rateSnap?.coreLimit,
+        rateSnap?.coreResetAt,
       )
     } else {
       // core 桶只补充 tooltip 里的数字，不抢展示位
@@ -160,6 +172,7 @@ async function ghFetch(
         rateSnap?.searchResetAt,
         Number(remaining),
         Number(limit),
+        resetMs || rateSnap?.coreResetAt,
       )
     }
   }
@@ -174,7 +187,7 @@ async function ghFetch(
     let resetMsFinal = resetMs
     if (!resetMsFinal) {
       // 快照里记的同桶 reset：GitHub 的窗口对整个 bucket 一致
-      const snapReset = bucket === 'search' ? rateSnap?.searchResetAt : rateSnap?.resetAt
+      const snapReset = bucket === 'search' ? rateSnap?.searchResetAt : rateSnap?.coreResetAt
       if (snapReset) resetMsFinal = snapReset
     }
     if (!resetMsFinal) {
@@ -342,6 +355,71 @@ async function rawReadme(fullName: string, branch: string): Promise<string | nul
   return null
 }
 
+// ---- Star 增速（官方周度历史端点） ----
+
+/** 端点返回的单周记录 */
+interface StarWeek {
+  /** 该周起点（周日 00:00 UTC）的 Unix 时间戳（秒） */
+  week: number
+  /** 当周累计新增星数（等于 days 之和） */
+  total: number
+  /** 周日起的每日新增，固定 7 个元素；本周尚未到来的日子为 0 */
+  days: number[]
+}
+
+export interface StarGrowth {
+  /** 最近 7 天新增星数 */
+  stars7d: number
+  /** 数据所属自然周的起点（Unix 秒） */
+  week: number
+}
+
+/**
+ * 拉取仓库的星数增速。
+ *
+ * 官方端点 `GET /repos/{repo}/stargazers/history`（2026-09-04 上线）按自然周
+ * 返回新增星数，公开仓库无需 token，吃 core 桶（未登录 60 次/小时）。
+ *
+ * 口径上刻意用**滚动 7 天**而不是"本周新增"：
+ * 端点的周是自然周（周日起），周一只过了 1 天，"本周 +30"会被读成"这个项目凉了"；
+ * 滚动 7 天在任意时刻都是同口径的 7 天增量，可跨仓库、跨日期横向比较。
+ *
+ * 拼接：本周已过的天数取本周记录，剩下 (7 - 已过天数) 天从上一周尾部补齐。
+ */
+export async function getStarGrowth(fullName: string): Promise<StarGrowth | null> {
+  const res = await ghFetch(`/repos/${fullName}/stargazers/history?per_page=2`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new ApiError(`增速获取失败（HTTP ${res.status}）`, res.status)
+  const data = (await res.json()) as StarWeek[]
+  if (!Array.isArray(data) || data.length === 0) return null
+
+  // data[0] 是最新一周，data[1] 是上一周
+  const cur = data[0]
+  const prev = data[1]
+  const sum = (arr: number[] | undefined, from: number, to: number) =>
+    (arr ?? []).slice(from, to).reduce((a, b) => a + (b || 0), 0)
+
+  // 新鲜度校验：最新一条必须属于"当前自然周"。
+  //
+  // 实测（2026-11-02）week=1793491200 = 2026-11-01 00:00 UTC = 本周周日，
+  // days[0]=周日、days[1]=周一、未来几天为 0 —— days 确实从周日起算。
+  //
+  // 这道校验不是为了防"格式变了"，而是防端点数据滞后：
+  // 如果 GitHub 还没更新本周、返回的是上周那条，elapsed 会算成 8~14，
+  // 拼出来的"近 7 天"就是把上周的数字当本周的用——错得离谱还不报错。
+  // 宁可这一张卡不显示徽标，也不给一个看起来合理的假数字。
+  const nowSec = Date.now() / 1000
+  const elapsed = Math.floor((nowSec - cur.week) / 86_400) + 1
+  if (!Number.isFinite(elapsed) || elapsed < 1 || elapsed > 7) return null
+
+  const curSum = sum(cur.days, 0, elapsed)
+  // prev 缺失说明仓库是本周新建的（端点从创建周开始记），
+  // 此时 curSum 就是它全部的星数，也就是真实的近 7 天增量。
+  const stars7d = prev ? curSum + sum(prev.days, elapsed, 7) : curSum
+
+  return { stars7d, week: cur.week }
+}
+
 // ---- 用户 / Star ----
 export async function getCurrentUser(): Promise<GitHubUser> {
   const res = await ghFetch('/user')
@@ -397,6 +475,7 @@ export async function refreshRateLimit(): Promise<void> {
       data.resources.search.reset * 1000,
       data.resources.core.remaining,
       data.resources.core.limit,
+      data.resources.core.reset * 1000,
     )
   } catch {
     /* 忽略 */
