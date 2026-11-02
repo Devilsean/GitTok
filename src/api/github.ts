@@ -43,11 +43,19 @@ export class ApiError extends Error {
 
 // ---- API 限额快照（用于页脚徽标） ----
 export interface RateSnapshot {
+  /**
+   * 展示用额度：始终是"最可能先耗尽"的那个桶（search，10 次/分钟）。
+   * 之前这里跟着"最后一次请求碰到的桶"变，用户会在 36/60 与 8/10 之间来回跳，
+   * 无法据此判断还能不能用。
+   */
   remaining: number
   limit: number
   bucket: string
   /** 配额恢复时间戳（毫秒）；未知时为 0 */
   resetAt: number
+  /** core 桶额度（60 次/小时），放 tooltip 里补充说明 */
+  coreRemaining?: number
+  coreLimit?: number
   /** search 桶的恢复时间戳（毫秒）；未知时为 0。限额提示需要它——搜索限额 1 分钟就恢复 */
   searchResetAt?: number
 }
@@ -64,23 +72,40 @@ export function getRateSnapshot(): RateSnapshot | null {
   return rateSnap
 }
 
+/**
+ * 写入额度快照。
+ * search 桶更新"展示值"（它是真正会耗尽的瓶颈）；
+ * core 桶只更新 coreRemaining，不抢展示位。
+ */
 function updateRate(
   remaining: number,
   limit: number,
   bucket: string,
   resetAt = 0,
   searchResetAt?: number,
+  coreRemaining?: number,
+  coreLimit?: number,
 ): void {
   if (
     rateSnap &&
     rateSnap.remaining === remaining &&
     rateSnap.limit === limit &&
     rateSnap.resetAt === resetAt &&
-    rateSnap.searchResetAt === searchResetAt
+    rateSnap.searchResetAt === searchResetAt &&
+    rateSnap.coreRemaining === coreRemaining &&
+    rateSnap.coreLimit === coreLimit
   ) {
     return
   }
-  rateSnap = { remaining, limit, bucket, resetAt, searchResetAt }
+  rateSnap = {
+    remaining,
+    limit,
+    bucket,
+    resetAt,
+    searchResetAt,
+    coreRemaining,
+    coreLimit,
+  }
   rateListeners.forEach((l) => l())
 }
 
@@ -114,13 +139,29 @@ async function ghFetch(
     // 403 时响应头可能读不到 reset（取决于 CORS 暴露），此时保留旧值不覆盖——
     // 丢掉就再也推不出恢复时间了。
     const searchReset = bucket === 'search' ? resetMs || rateSnap?.searchResetAt : rateSnap?.searchResetAt
-    updateRate(
-      Number(remaining),
-      Number(limit),
-      bucket,
-      resetMs || (bucket === 'core' ? rateSnap?.resetAt : 0),
-      searchReset,
-    )
+    if (bucket === 'search') {
+      // 搜索桶是展示位：它 10 次/分钟，最先耗尽
+      updateRate(
+        Number(remaining),
+        Number(limit),
+        'search',
+        resetMs || rateSnap?.resetAt,
+        searchReset,
+        rateSnap?.coreRemaining,
+        rateSnap?.coreLimit,
+      )
+    } else {
+      // core 桶只补充 tooltip 里的数字，不抢展示位
+      updateRate(
+        rateSnap?.remaining ?? Number(remaining),
+        rateSnap?.limit ?? Number(limit),
+        rateSnap?.bucket ?? 'core',
+        rateSnap?.resetAt ?? 0,
+        rateSnap?.searchResetAt,
+        Number(remaining),
+        Number(limit),
+      )
+    }
   }
 
   if (res.status === 401) throw new AuthError()
@@ -227,29 +268,78 @@ export async function getReadme(fullName: string, branch?: string): Promise<stri
 }
 
 /** raw 直链并行尝试常见文件名；全部 404 / 网络失败返回 null，由调用方回退 API */
-// raw 直链单次尝试的超时。raw 域名在部分网络/代理下会「假死」——不是快速失败
-// 而是挂到 TCP 超时（实测 15s+），若不设上限，一次挂起会长期占住并发闸门，
-// 整页卡片全停在骨架态。超时后立刻回退到 API 端点，宁可多花一次配额。
-const RAW_TIMEOUT_MS = 2500
+// raw 直链的超时策略。
+//
+// 固定超时对两类网络都是错的：
+//   - 健康但慢（1.5s 才回）→ 超时太短会误杀，白白多花一次 core 配额
+//   - 坏网络（假死不返回）→ 超时太长会白等很久
+// 所以用自适应：记住 raw 成功时的实际延迟，超时取其 3 倍（钳在 0.8~3s）。
+// 还没成功过时用 1.5s 保守值。
+const RAW_TIMEOUT_MIN = 800
+const RAW_TIMEOUT_MAX = 3000
+const RAW_TIMEOUT_DEFAULT = 1500
+let rawLatencyEma = 0
+
+function rawTimeoutMs(): number {
+  if (rawLatencyEma <= 0) return RAW_TIMEOUT_DEFAULT
+  return Math.min(RAW_TIMEOUT_MAX, Math.max(RAW_TIMEOUT_MIN, Math.round(rawLatencyEma * 3)))
+}
+
+// raw 熔断：连续失败到阈值后，本会话不再尝试 raw 直链，直接走 API 端点。
+// 坏网络下每次都先付满超时才回退，等于每张卡都白等；熔断后只付 API 的一次往返。
+// 冷却 30s 后放一次探测——raw 可能是临时故障，不该永久放弃免费额度。
+const RAW_CIRCUIT_THRESHOLD = 3
+const RAW_CIRCUIT_COOLDOWN_MS = 30_000
+let rawFailStreak = 0
+let rawCircuitOpenUntil = 0
+
+function rawCircuitOpen(): boolean {
+  if (rawCircuitOpenUntil === 0) return false
+  if (Date.now() >= rawCircuitOpenUntil) {
+    // 冷却结束，放一次探测
+    rawCircuitOpenUntil = 0
+    rawFailStreak = 0
+    return false
+  }
+  return true
+}
 
 async function rawReadme(fullName: string, branch: string): Promise<string | null> {
+  if (rawCircuitOpen()) return null
   const names = ['README.md', 'readme.md']
+  const timeout = rawTimeoutMs()
   const results = await Promise.all(
     names.map(async (name) => {
+      const started = Date.now()
       try {
         const res = await fetch(`https://raw.githubusercontent.com/${fullName}/${branch}/${name}`, {
-          signal: AbortSignal.timeout(RAW_TIMEOUT_MS),
+          signal: AbortSignal.timeout(timeout),
         })
         if (!res.ok) return null
         const text = await res.text()
         // 过短的内容多半是占位文件，交给 API 精确处理
-        return text.trim().length >= 80 ? text : null
+        if (text.trim().length < 80) return null
+        const cost = Date.now() - started
+        // 只统计"快到不像超时"的响应，避免把被掐断的请求算进延迟
+        if (cost < timeout) {
+          rawLatencyEma = rawLatencyEma === 0 ? cost : Math.round(rawLatencyEma * 0.7 + cost * 0.3)
+        }
+        return text
       } catch {
         return null
       }
     }),
   )
-  return results.find((t): t is string => !!t) ?? null
+  const hit = results.find((t): t is string => !!t) ?? null
+  if (hit) {
+    rawFailStreak = 0
+    return hit
+  }
+  rawFailStreak++
+  if (rawFailStreak >= RAW_CIRCUIT_THRESHOLD) {
+    rawCircuitOpenUntil = Date.now() + RAW_CIRCUIT_COOLDOWN_MS
+  }
+  return null
 }
 
 // ---- 用户 / Star ----
@@ -298,14 +388,15 @@ export async function refreshRateLimit(): Promise<void> {
         search: { remaining: number; limit: number; reset: number }
       }
     }
-    // 页脚徽标展示 core（额度更大更直观），但 search 桶的 reset 也要留着——
-    // 搜索限额才是最容易撞到的（10 次/分钟），限额提示要用它算恢复时间。
+    // 展示位固定给 search（10 次/分钟，最先耗尽）；core 放到 tooltip。
     updateRate(
+      data.resources.search.remaining,
+      data.resources.search.limit,
+      'search',
+      data.resources.search.reset * 1000,
+      data.resources.search.reset * 1000,
       data.resources.core.remaining,
       data.resources.core.limit,
-      'core',
-      data.resources.core.reset * 1000,
-      data.resources.search.reset * 1000,
     )
   } catch {
     /* 忽略 */
