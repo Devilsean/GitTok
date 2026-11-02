@@ -24,3 +24,7 @@ dist-ssr
 
 # Agent 工作区数据（非产品资产）
 .workbuddy/
+
+# 产品进化档案：内部走查记录与机会清单，不进公开仓库
+# 本地保留（是 Agent 的长期记忆载体），但不对外发布
+product-evolution/
