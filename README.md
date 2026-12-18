@@ -44,6 +44,12 @@
 | <img src="docs/screenshots/06-search.png" width="100%" alt="搜索页最近搜索与热门方向"/> | <img src="docs/screenshots/07-channel.png" width="100%" alt="频道页语言与主题分组"/> |
 | **搜索页**：固定搜索栏、最近搜索、热门方向 | **频道页**：语言/主题分组，选一个方向开始 |
 
+### 🖥 宽屏桌面
+
+<img src="docs/screenshots/08-desktop.png" width="100%" alt="宽屏桌面左侧竖向导航"/>
+
+> `≥1280px`：底部导航切换为左侧竖向导航，信息流内容右移，右侧操作栏保持贴边。
+
 ## 🎮 交互速查
 
 | 操作 | 效果 |
