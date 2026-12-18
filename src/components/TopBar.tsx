@@ -1,32 +1,58 @@
-import { GitHubMark } from './icons'
+import type { ReactNode } from 'react'
+import { GitHubMark, SearchIcon } from './icons'
 import { RateLimitBadge } from './RateLimitBadge'
 import { useAuth } from '../auth/AuthContext'
-import { useSeen } from '../utils/seen'
 
-export function TopBar({ onHome }: { onHome: () => void }) {
+interface TopBarProps {
+  onHome: () => void
+  onBack?: () => void
+  onSearch?: () => void
+  center?: ReactNode
+}
+
+export function TopBar({ onHome, onBack, onSearch, center }: TopBarProps) {
   const { user, setLoginOpen, signOut } = useAuth()
-  const seen = useSeen()
   return (
     <header className="topbar">
-      <a
-        className="logo"
-        href="#"
-        title="回到热门"
-        onClick={(e) => {
-          e.preventDefault()
-          onHome()
-        }}
-      >
-        <GitHubMark size={24} />
-        <span>
-          Git<em>Tok</em>
-        </span>
-      </a>
+      {onBack ? (
+        <button
+          className="nav-back-btn"
+          onClick={onBack}
+          title="返回上一页"
+          aria-label="返回上一页"
+        >
+          <span className="nav-back-arrow" aria-hidden="true">
+            ←
+          </span>
+          返回
+        </button>
+      ) : (
+        <a
+          className="brand-mark"
+          href="#"
+          title="GitTok · 回到热门"
+          aria-label="GitTok · 回到热门"
+          onClick={(e) => {
+            e.preventDefault()
+            onHome()
+          }}
+        >
+          <GitHubMark size={24} />
+        </a>
+      )}
+
+      {center && <div className="topbar-center">{center}</div>}
+
       <div className="topbar-right">
-        {seen > 0 && (
-          <div className="seen-chip" title="本次累计刷过的仓库数">
-            🛋️ 已刷 {seen}
-          </div>
+        {onSearch && (
+          <button
+            className="topbar-icon-btn"
+            onClick={onSearch}
+            title="搜索仓库"
+            aria-label="搜索仓库"
+          >
+            <SearchIcon size={22} />
+          </button>
         )}
         <RateLimitBadge />
         {user ? (
@@ -38,8 +64,8 @@ export function TopBar({ onHome }: { onHome: () => void }) {
             </button>
           </div>
         ) : (
-          <button className="btn accent" onClick={() => setLoginOpen(true)}>
-            登录 GitHub
+          <button className="login-chip" onClick={() => setLoginOpen(true)}>
+            登录
           </button>
         )}
       </div>

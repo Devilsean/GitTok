@@ -5,6 +5,7 @@ export function RateLimitBadge() {
   const snap = useSyncExternalStore(subscribeRate, getRateSnapshot, () => null)
   if (!snap) return null
   const pct = snap.limit > 0 ? snap.remaining / snap.limit : 0
+  if (snap.remaining > 3 && pct > 0.25) return null
   const cls = pct > 0.5 ? 'ok' : pct > 0.2 ? 'warn' : 'danger'
   const core =
     snap.coreRemaining !== undefined && snap.coreLimit !== undefined

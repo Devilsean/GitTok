@@ -3,7 +3,6 @@ import { useStarGrowth } from '../hooks/useStarGrowth'
 import type { FeedItem } from '../feeds'
 import { formatCount, timeAgo } from '../utils/format'
 import { buzz } from '../utils/haptics'
-import { getInsight } from '../utils/insights'
 import { langColor } from '../utils/langColors'
 import { assessRepoRisk } from '../utils/quality'
 import { pushToast } from '../utils/toast'
@@ -22,19 +21,6 @@ interface Burst {
 }
 
 const MINI_HEARTS = 7
-
-/**
- * 跑马灯改轮播操作提示。
- * 每条都刻意写得很短：滚动窗口只有 200–360px，mask 后有效显示区更窄，
- * 文案一长就连"一条都装不下"，永远只露出半句话的碎片，反而像 bug。
- * 新增提示前先确认宽度能塞进窗口（桌面约 270px、手机约 200px 有效区）。
- */
-const TIPS = [
-  '双击点赞 ❤️',
-  '↑↓ / 滚轮 翻页',
-  '点 #话题 刷同类',
-  '📖 点开 README',
-]
 
 export function RepoCard({
   item,
@@ -58,7 +44,6 @@ export function RepoCard({
 }) {
   const { repo, reason } = item
   const color = langColor(repo.language)
-  const insight = getInsight(repo)
   const risk = assessRepoRisk(repo)
   // 真实增速（近 7 天新增星数，官方周度端点）。
   // undefined = 还在加载，null = 该仓库没有周度数据，数字 = 真实增量
@@ -131,38 +116,10 @@ export function RepoCard({
   // 阈值不是为了好看——低于 10 个星的周增量在噪声范围内，
   // 显示「近 7 天 +2★」会让用户以为是 2000。
   const growthValue = showGrowth && typeof growth === 'number' && growth >= 10 ? growth : null
-  // 有真实增速时，压掉推算出来的 velocity 徽标。
-  //
-  // insight.velocity 是「总星数 ÷ 仓库年龄」算出来的，对老仓库是失真数字：
-  // 一个 2019 年的 50 万星仓库，摊到 7 年就是日均 +195，
-  // 而它本周可能只涨了 30 个。真实周增量在场时，两个数字同时出现只会互相打架。
-  // 拿不到真实数据时才退回推算值——宁可粗略，也不要给一个看起来精确的假数。
-  const velocity = growthValue !== null ? undefined : insight.velocity
-  // tier 徽标（万星俱乐部 / 本周黑马…）保留：它答的是「多大/多新」，
-  // 增速答的是「现在多快」，两者是不同的信息，不该互相挤掉。
-  const tier = insight.tier
-  const hasBadges = showRank || !!reason || !!velocity || !!tier || growthValue !== null || risk.suspicious
-  // 用 repo.id 取模保证同一张卡稳定显示同两条提示，避免重渲染时闪变。
-  // 偏移 +1 保证两条永远不同（4 条提示时相邻取模必然错开）。
-  const tipA = TIPS[repo.id % TIPS.length]
-  const tipB = TIPS[(repo.id + 1) % TIPS.length]
+  const hasBadges = showRank || !!reason || growthValue !== null || risk.suspicious
   const openAuthor = () => (onAuthor ? onAuthor(repo.owner.login) : window.open(repo.owner.html_url, '_blank'))
   const openTopic = (t: string) =>
     onTopic ? onTopic(t) : window.open(`https://github.com/topics/${t}`, '_blank')
-
-  // 跑马灯滚动一圈的距离 = 第 3 个 span 与第 1 个的横向间距。
-  // 直接用实测位置差而不是「两段文字宽度 + 一个 gap」：
-  // 4 个 span 的真实周期是 A+gap+B+gap，公式漏算一个 gap 会让循环每圈错位。
-  const marqueeRef = useRef<HTMLDivElement>(null)
-  const [mqShift, setMqShift] = useState<number | null>(null)
-  useEffect(() => {
-    const inner = marqueeRef.current
-    if (!inner) return
-    const spans = inner.querySelectorAll('span')
-    if (spans.length < 3) return
-    const d = spans[2].getBoundingClientRect().left - spans[0].getBoundingClientRect().left
-    if (d > 0) setMqShift(Math.round(d))
-  }, [tipA, tipB, active])
 
   return (
     <article
@@ -171,9 +128,9 @@ export function RepoCard({
       data-slide
       data-index={index}
       style={{
-        background: `radial-gradient(1000px 640px at 88% -8%, ${color}3d, transparent 62%),
-          radial-gradient(800px 500px at 8% 108%, ${color}21, transparent 58%),
-          linear-gradient(180deg, #0e1219 0%, #0b0e14 72%)`,
+        background: `radial-gradient(1000px 640px at 88% -8%, ${color}22, transparent 62%),
+          radial-gradient(800px 500px at 8% 108%, ${color}14, transparent 58%),
+          linear-gradient(180deg, #08090c 0%, #000 72%)`,
       }}
       onPointerDown={onPointerDown}
     >
@@ -184,17 +141,15 @@ export function RepoCard({
           {hasBadges && (
             <div className="hook-badges">
               {showRank && <span className="pill rank">#{index + 1}</span>}
-              {reason && <span className="pill reason">✨ {reason}</span>}
-              {velocity && <span className="pill vel">🔥 {velocity}</span>}
+              {reason && <span className="pill reason">{reason}</span>}
               {growthValue !== null && (
                 <span className="pill growth" title="最近 7 天新增 Star 数（GitHub 官方周度数据）">
-                  📈 近7天 +{formatCount(growthValue)}
+                  近7天 +{formatCount(growthValue)}
                 </span>
               )}
-              {tier && <span className={`pill tier-${tier.kind}`}>{tier.label}</span>}
               {risk.suspicious && (
                 <span className="pill risk" title={risk.reason}>
-                  ⚠️ 谨慎打开
+                  谨慎打开
                 </span>
               )}
             </div>
@@ -206,7 +161,6 @@ export function RepoCard({
               onClick={openAuthor}
               title={`刷 ${repo.owner.login} 的仓库`}
             >
-              <img className="avatar" src={repo.owner.avatar_url} alt={repo.owner.login} loading="lazy" />
               <span className="owner-link">{repo.owner.login}</span>
             </button>
             <span className="dot">·</span>
@@ -242,7 +196,7 @@ export function RepoCard({
             <span className="meta-item">⑂ {repo.forks_count.toLocaleString()}</span>
             {repo.topics && repo.topics.length > 0 && (
               <span className="topics">
-                {repo.topics.slice(0, 5).map((t) => (
+                {repo.topics.slice(0, 3).map((t) => (
                   <button key={t} className="topic" onClick={() => openTopic(t)} title={`刷 #${t} 频道`}>
                     #{t}
                   </button>
@@ -253,22 +207,19 @@ export function RepoCard({
 
           <div className="sound-bar">
             <span className="disc" />
-            <div className="marquee">
-              <div
-                className="marquee-inner"
-                ref={marqueeRef}
-                style={mqShift ? ({ '--mq-shift': `${mqShift}px` } as CSSProperties) : undefined}
-              >
-                <span>{tipA}</span>
-                <span>{tipB}</span>
-                <span>{tipA}</span>
-                <span>{tipB}</span>
-              </div>
-            </div>
+            <span className="sound-text">
+              {repo.language ? `${repo.language} · ` : ''}★ {formatCount(repo.stargazers_count)} ·{' '}
+              {timeAgo(repo.pushed_at)}更新
+            </span>
           </div>
         </header>
 
-        <ActionBar repo={repo} active={active} onComments={() => setCommentsOpen(true)} />
+        <ActionBar
+          repo={repo}
+          active={active}
+          onAuthor={() => openAuthor()}
+          onComments={() => setCommentsOpen(true)}
+        />
         {bursts.map((b) => (
           <span key={b.id} className="like-burst" style={{ left: b.x, top: b.y }}>
             <span className="burst-heart">

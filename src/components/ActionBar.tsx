@@ -11,10 +11,12 @@ import { BookmarkIcon, CommentIcon, HeartIcon, LinkIcon, StarIcon } from './icon
 export function ActionBar({
   repo,
   active,
+  onAuthor,
   onComments,
 }: {
   repo: Repo
   active: boolean
+  onAuthor?: () => void
   onComments: () => void
 }) {
   const { token, setLoginOpen } = useAuth()
@@ -128,6 +130,16 @@ export function ActionBar({
 
   return (
     <div className="action-bar">
+      {onAuthor && (
+        <button
+          className="action-avatar"
+          onClick={onAuthor}
+          title={`刷 ${repo.owner.login} 的仓库`}
+          aria-label={`刷 ${repo.owner.login} 的仓库`}
+        >
+          <img src={repo.owner.avatar_url} alt="" loading="lazy" />
+        </button>
+      )}
       <button
         className={`action-btn ${liked ? 'liked' : ''}`}
         onClick={toggleLike}
@@ -135,7 +147,7 @@ export function ActionBar({
         aria-label="点赞"
       >
         <span className="ico">
-          <HeartIcon filled={liked} />
+          <HeartIcon size={28} filled={liked} />
         </span>
       </button>
       <button
@@ -146,7 +158,7 @@ export function ActionBar({
         aria-label={token ? 'Star 到 GitHub 账号' : '登录后可 Star'}
       >
         <span className="ico">
-          <StarIcon filled={!!starred} />
+          <StarIcon size={28} filled={!!starred} />
         </span>
         <span className="count">{formatCount(repo.stargazers_count)}</span>
       </button>
@@ -157,7 +169,7 @@ export function ActionBar({
         aria-label="查看讨论"
       >
         <span className="ico">
-          <CommentIcon />
+          <CommentIcon size={28} />
         </span>
         <span className="count">{formatCount(repo.open_issues_count)}</span>
       </button>
@@ -168,14 +180,13 @@ export function ActionBar({
         aria-label="收藏"
       >
         <span className="ico">
-          <BookmarkIcon filled={marked} />
+          <BookmarkIcon size={28} filled={marked} />
         </span>
       </button>
       <button className="action-btn" onClick={() => void share()} title="分享" aria-label="分享">
         <span className="ico">
-          <LinkIcon />
+          <LinkIcon size={28} />
         </span>
-        <span className="count">分享</span>
       </button>
     </div>
   )

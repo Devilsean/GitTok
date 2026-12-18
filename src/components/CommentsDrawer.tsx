@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getIssueComments, getRepoIssues } from '../api/github'
 import type { Issue, IssueComment, Repo } from '../api/types'
+import { useFocusTrap } from '../hooks/useFocusTrap'
 import { timeAgo } from '../utils/format'
 import { LazyMarkdown, preloadMarkdown } from './LazyMarkdown'
 
@@ -19,10 +20,13 @@ interface Expanded {
  * 深度互动引导跳转 GitHub。
  */
 export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => void }) {
+  const sheetRef = useRef<HTMLDivElement>(null)
   const [sort, setSort] = useState<Sort>('comments')
   const [issues, setIssues] = useState<Issue[] | null>(null)
   const [err, setErr] = useState('')
   const [expanded, setExpanded] = useState<Expanded | null>(null)
+
+  useFocusTrap(sheetRef)
 
   useEffect(() => {
     preloadMarkdown()
@@ -71,16 +75,22 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
     <div className="comments-backdrop" onClick={onClose}>
       <div
         className="comments-sheet"
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label="仓库讨论"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
       >
+        <span className="sheet-grabber" aria-hidden="true" />
         <div className="comments-head">
-          <div className="comments-title">
-            💬 讨论
-            {issues && <span className="muted"> · {issues.length} 条</span>}
+          <div className="comments-head-row">
+            <span className="comments-title">
+              讨论{issues && <span className="muted"> · {issues.length}</span>}
+            </span>
+            <button className="x" onClick={onClose} aria-label="关闭">
+              ✕
+            </button>
           </div>
           <div className="comments-sort">
             <button className={`sort-btn ${sort === 'comments' ? 'active' : ''}`} onClick={() => setSort('comments')}>
@@ -90,9 +100,6 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
               最新
             </button>
           </div>
-          <button className="x" onClick={onClose} aria-label="关闭">
-            ✕
-          </button>
         </div>
 
         <div className="comments-list">
@@ -107,9 +114,6 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
             <div className="comments-empty">
               <div className="emoji">⚠️</div>
               <p className="muted">{err}</p>
-              <a className="btn small" href={`${repo.html_url}/issues`} target="_blank" rel="noreferrer">
-                去 GitHub 查看 Issues ↗
-              </a>
             </div>
           )}
 
@@ -117,9 +121,6 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
             <div className="comments-empty">
               <div className="emoji">💬</div>
               <p className="muted">还没有公开讨论</p>
-              <a className="btn small" href={`${repo.html_url}/issues`} target="_blank" rel="noreferrer">
-                去 GitHub 提第一个 Issue ↗
-              </a>
             </div>
           )}
 
@@ -183,6 +184,11 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
               )}
             </div>
           ))}
+        </div>
+        <div className="comments-footer">
+          <a className="btn accent block" href={`${repo.html_url}/issues`} target="_blank" rel="noreferrer">
+            去 GitHub 参与讨论 ↗
+          </a>
         </div>
       </div>
     </div>,
