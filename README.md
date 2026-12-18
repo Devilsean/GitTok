@@ -18,6 +18,9 @@
 - **💬 讨论即评论** —— 不另建评论系统，讨论区直接复用仓库的 GitHub Issues：看最热/最新的 issue、内联展开正文与评论，深度互动一键跳转原帖。
 - **⭐ Star 同步** —— 登录 GitHub 后，右栏一键 Star / 取消 Star，真实同步到你的账号。
 - **📌 接着刷** —— 浏览位置、频道选择、搜索词、时间窗全部存本地：刷新页面或改天再来，自动回到上次刷到的那张卡。
+- **越刷越懂你** —— 本地记录最近看过的仓库，重复内容自动降权；「我的」里可以随时清除浏览记忆。
+- **低可信提示** —— 新鲜流中体积极小、零 fork 的异常仓库会标记「谨慎打开」并排到页尾。
+- **窄屏筛选** —— 移动端把热门/新鲜与时间窗合并成一个筛选入口，不再把选项藏在横向滚动里。
 
 ## 🎬 界面速览
 
@@ -51,7 +54,8 @@
 - 逐卡翻页走原生 `scroll-snap`（`scroll-snap-stop: always` 保证一次甩动只翻一张）
 - README 面板内滑动只滚面板，滚到底才继续翻页
 - 频道页 36 个语言/主题选项超出屏幕时可纵向滚动
-- 窄屏下顶栏 chip 溢出时右缘渐隐，提示还能横向滚动看到「本月 / 近三月」
+- 移动端把热门/新鲜与时间窗合并为单一筛选入口；频道/搜索顶栏 chip 溢出时仍有右缘渐隐提示
+- 顶栏、底栏、覆盖层与讨论抽屉适配 `env(safe-area-inset-*)`，刘海屏与底部手势条不遮挡内容
 
 ## 📺 频道
 
@@ -72,9 +76,13 @@ npm run dev        # 打开 http://localhost:5173
 ```
 
 **不登录也能刷**：直接浏览热门 / 频道 / 搜索，点赞收藏保存在浏览器本地。
-未登录时 GitHub API 限额 60 次/小时（搜索 10 次/分钟），登录后提升到 5000 次/小时。
+未登录时 GitHub API 限额 60 次/小时（搜索 10 次/分钟），登录后提升到 5000 次/小时（搜索 30 次/分钟）。
 
 ### 登录 GitHub（可选，解锁同步 Star + 个性化推荐）
+
+GitTok 提供两种登录方式，都不需要自建后端：
+
+**1. 设备码登录（推荐）**
 
 GitTok 使用 **GitHub OAuth 设备码登录**（无需后端、无需 client secret、无固定回调地址）：
 
@@ -85,9 +93,17 @@ GitTok 使用 **GitHub OAuth 设备码登录**（无需后端、无需 client se
    cp .env.example .env
    # 编辑 .env，填入 VITE_GITHUB_CLIENT_ID=你的client_id
    ```
-4. 重启 `npm run dev`，点击右上角「登录 GitHub」→ 输入设备码完成授权
+4. 重启 `npm run dev`，点击右上角「登录 GitHub」→ 复制设备码 → 完成授权
 
-设备码流程需要访问 `github.com`；如果你的网络访问 github.com 不稳定，可以改用 **Personal Access Token 登录**（只依赖 `api.github.com`，勾选 `public_repo` 权限即可，登录弹窗里有直达创建链接），或者把 `VITE_GH_AUTH_BASE` 指向你自建的代理。
+设备码流程需要访问 `github.com`；如果你的网络访问 github.com 不稳定，可以改用下面的 Token 登录，或者把 `VITE_GH_AUTH_BASE` 指向你自建的代理。
+
+**2. Personal Access Token**
+
+不需要创建 OAuth App：在 GitHub 生成一个勾选 `public_repo` 权限的 Token，粘贴到登录弹窗即可（只依赖 `api.github.com`）。未配置 `VITE_GITHUB_CLIENT_ID` 时，设备码登录会显示创建指引，但 Token 登录始终可用。
+
+登录时会调用 `GET /user` 校验账号；Token 校验失败会提示权限不足或失效，网络异常则保留本地登录态而不是误清 Token。Token 与缓存的公开资料只保存在浏览器 localStorage。
+
+> 标准 OAuth 回调登录需要服务端保存 client secret，会打破当前「零后端」定位；本版本未引入，后续扩展可复用生产环境的 `/gh-auth` 代理。
 
 ## 生产部署说明
 
@@ -107,16 +123,18 @@ export default {
 
 然后给前端设置环境变量 `VITE_GH_AUTH_BASE=https://你的worker域名/gh-auth` 重新构建。仓库数据（api.github.com）始终由浏览器直连，不经过代理。
 
+> 如果后续要接入标准 OAuth 一键登录，需要在这个 Worker 上增加回调路由与 token 交换，并把 client secret 保存在服务端环境变量里；当前版本继续使用设备码 / Token。
+
 ## 项目结构
 
 ```
 src/
-├─ api/            # GitHub REST 封装：限流处理、搜索/Star 缓存、Issues 复用
-├─ auth/           # 登录态 Context + 设备码登录轮询
+├─ api/            # GitHub REST 封装：限流、超时、LRU 缓存、请求去重
+├─ auth/           # 登录态 Context、设备码 / Token 校验、用户资料缓存
 ├─ feeds/          # 内容流：trending / language / topic / author / search / recommend
 ├─ hooks/          # useFeed（分页预取）、useSnapScroll（滚轮/键盘翻页 + README 面板滚动接管）
-├─ components/     # FeedViewer、RepoCard、CardMedia、ActionBar、CommentsDrawer、各面板
-├─ utils/          # 媒体提取与预载、本地方案存储、toast、触感反馈、格式化
+├─ components/     # FeedViewer、RepoCard、Markdown 懒加载、错误边界、ActionBar、各面板
+├─ utils/          # 媒体提取与预载、LRU、已刷记忆、可信度评估、本地存储、toast
 └─ styles/         # 暗色主题全局样式
 ```
 
@@ -124,5 +142,8 @@ src/
 
 - **数据源**：GitHub 没有官方 Trending API。「热门」用 `pushed:>近N天 stars:>2000` 取"仍在活跃维护的高星项目"——注意不能用 `created:`，那只会得到"最近新建的仓库"（实测 `stars:>10` 与 `stars:>500` 返回同一批结果，阈值被时间窗夹住而失效）；「新鲜」频道则单独用 `created:` 语义。推荐流拉取用户最近 200 个 Star 统计语言/主题后定向搜索并去重；作者流/话题流直接走仓库搜索（`user:` / `topic:`）
 - **媒体策略**：README 主图/视频从原文提取并解析到 raw 直链；卡片优先播放 demo 视频（静音自动循环），相邻卡的 README、主图与视频首块（Range 请求）都会提前预载，换图先预载再交叉淡入。**卡片形态（视频/主图/引言）在预载阶段一并判定并缓存**，滑过去时形态一次到位，不会出现"占位图 → 引言 → 主图"的三段跳变
-- **API 策略**：README 优先走 `raw.githubusercontent.com` 直链（零 API 额度消耗，未登录也能刷得更久），拿不到才回退 API；Star 状态、搜索结果、Issues 均有会话级缓存；页脚徽标实时展示剩余额度
-- **隐私**：Token、点赞、收藏、浏览位置全部只存浏览器 localStorage，没有任何服务器
+- **API 策略**：README 优先走 `raw.githubusercontent.com` 直链（零 API 额度消耗，未登录也能刷得更久），拿不到才回退 API；Star 状态、搜索结果、README、Issues 均使用有上限的 LRU 缓存与并发去重；API 请求和图片预载都有超时保护；页脚徽标实时展示剩余额度
+- **性能**：Markdown 解析器拆成按需加载的独立 chunk（首屏主包 gzip 约 70KB）；离屏卡片使用 `content-visibility` 跳过渲染；非激活视频降级为 `preload="none"`；点赞/收藏按仓库 id 细粒度订阅，不再触发整条信息流重渲染
+- **内容质量**：本地记录最近 500 个已看过的仓库，信息流按「未看优先」降权重排而不是硬过滤；新鲜流对「体积 <32KB + 零 fork + 星数不低」的仓库显示「谨慎打开」并排到页尾
+- **登录**：设备码轮询带超时与过期检测；授权成功后和启动时都会通过 `GET /user` 校验账号；网络失败保留 token，并用本地缓存的公开资料继续展示登录态
+- **隐私**：Token、缓存的 GitHub 公开资料、点赞、收藏、已刷记录、浏览位置全部只存浏览器 localStorage，没有任何服务器

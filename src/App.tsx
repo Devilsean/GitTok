@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext'
 import { CollectionPanel } from './components/CollectionPanel'
 import { FeedViewer } from './components/FeedViewer'
 import { LanguageChooser } from './components/LanguageChooser'
+import { preloadMarkdown } from './components/LazyMarkdown'
 import { LoginModal } from './components/LoginModal'
 import { SearchChooser } from './components/SearchChooser'
 import { TabBar, type TabId } from './components/TabBar'
@@ -57,7 +58,7 @@ function loadSession(): SavedSession {
 }
 
 function Shell() {
-  const { user, setLoginOpen } = useAuth()
+  const { user, token, setLoginOpen } = useAuth()
   const saved = useMemo(loadSession, [])
   const [tab, setTab] = useState<TabId>(saved.tab ?? 'trending')
   const [trendMode, setTrendMode] = useState<TrendMode>(saved.trendMode ?? 'hot')
@@ -68,6 +69,8 @@ function Shell() {
   const [keyword, setKeyword] = useState(saved.keyword ?? '')
   // 推荐流"换一批"种子：变化时重建推荐 feed，搜索页码随之偏移
   const [recSeed, setRecSeed] = useState(0)
+  // 移动端把口径与时间窗合并进一个筛选面板，避免 chip 栏横向溢出
+  const [filterOpen, setFilterOpen] = useState(false)
 
   // 卡片上的 #话题 / 作者头像：站内直接切进对应频道流（TikTok 式闭环）
   const openTopic = (t: string) => {
@@ -89,7 +92,27 @@ function Shell() {
 
   useEffect(() => {
     void refreshRateLimit()
+  }, [token])
+
+  useEffect(() => {
+    const timer = window.setTimeout(preloadMarkdown, 3000)
+    return () => window.clearTimeout(timer)
   }, [])
+
+  useEffect(() => {
+    if (!filterOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [filterOpen])
+
+  useEffect(() => {
+    if (tab !== 'trending') setFilterOpen(false)
+  }, [tab])
+
+  const trendWindowLabel = TRENDING_WINDOWS.find((w) => w.days === trendDays)?.label ?? '本周'
 
   // chip 栏溢出时打标记，让右缘渐隐提示「还能横向滚动」。
   // 窄屏上不加这层提示，用户会以为时间窗只有「本周」。
@@ -133,7 +156,7 @@ function Shell() {
           onAuthor={openAuthor}
           overlay={
             <div className="overlay-top">
-              <div className="chipbar">
+              <div className="chipbar chipbar-wide">
                 <button
                   className={`chip ${trendMode === 'hot' ? 'active' : ''}`}
                   onClick={() => setTrendMode('hot')}
@@ -158,6 +181,16 @@ function Shell() {
                     {trendMode === 'hot' ? '🕐' : '📅'} {w.label}
                   </button>
                 ))}
+              </div>
+              <div className="chipbar chipbar-compact">
+                <button
+                  className="chip active"
+                  onClick={() => setFilterOpen(true)}
+                  title="筛选热门频道"
+                  aria-label="筛选热门频道"
+                >
+                  {trendMode === 'hot' ? '🔥 热门' : '🌱 新鲜'} · {trendWindowLabel} ▾
+                </button>
               </div>
             </div>
           }
@@ -251,6 +284,51 @@ function Shell() {
       <TabBar tab={tab} onChange={setTab} />
       <LoginModal />
       <Toaster />
+
+      {filterOpen && tab === 'trending' && (
+        <div className="modal-backdrop" onClick={() => setFilterOpen(false)}>
+          <div className="modal filter-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>热门筛选</h3>
+              <button className="x" onClick={() => setFilterOpen(false)} aria-label="关闭">
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <p className="filter-label">口径</p>
+              <div className="chip-grid">
+                <button
+                  className={`chip ${trendMode === 'hot' ? 'active' : ''}`}
+                  onClick={() => setTrendMode('hot')}
+                >
+                  🔥 热门
+                </button>
+                <button
+                  className={`chip ${trendMode === 'fresh' ? 'active' : ''}`}
+                  onClick={() => setTrendMode('fresh')}
+                >
+                  🌱 新鲜
+                </button>
+              </div>
+              <p className="filter-label">时间窗</p>
+              <div className="chip-grid">
+                {TRENDING_WINDOWS.map((w) => (
+                  <button
+                    key={w.days}
+                    className={`chip ${trendDays === w.days ? 'active' : ''}`}
+                    onClick={() => setTrendDays(w.days)}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+              <button className="btn accent block" onClick={() => setFilterOpen(false)}>
+                完成
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

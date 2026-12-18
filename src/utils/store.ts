@@ -11,6 +11,7 @@ export type ListKey = 'gittok_likes' | 'gittok_collections'
 
 const listeners = new Set<() => void>()
 const caches = new Map<ListKey, SavedRepo[]>()
+const idCaches = new Map<ListKey, Set<number>>()
 
 function load(key: ListKey): SavedRepo[] {
   let items = caches.get(key)
@@ -21,14 +22,44 @@ function load(key: ListKey): SavedRepo[] {
       items = []
     }
     caches.set(key, items)
+    idCaches.set(key, new Set(items.map((x) => x.repo.id)))
   }
   return items
 }
 
+function ids(key: ListKey): Set<number> {
+  load(key)
+  return idCaches.get(key) ?? new Set<number>()
+}
+
 function save(key: ListKey, items: SavedRepo[]): void {
   caches.set(key, items)
+  idCaches.set(key, new Set(items.map((x) => x.repo.id)))
   localStorage.setItem(key, JSON.stringify(items))
   listeners.forEach((l) => l())
+}
+
+function hasIn(key: ListKey, id: number): boolean {
+  return ids(key).has(id)
+}
+
+function toggleIn(key: ListKey, repo: Repo): boolean {
+  if (hasIn(key, repo.id)) {
+    save(
+      key,
+      load(key).filter((x) => x.repo.id !== repo.id),
+    )
+    return false
+  }
+  save(key, [{ repo, ts: Date.now() }, ...load(key)])
+  return true
+}
+
+function removeIn(key: ListKey, id: number): void {
+  save(
+    key,
+    load(key).filter((x) => x.repo.id !== id),
+  )
 }
 
 export interface LocalListApi {
@@ -40,20 +71,18 @@ export interface LocalListApi {
 
 function api(key: ListKey): Omit<LocalListApi, 'items'> {
   return {
-    has: (id) => load(key).some((x) => x.repo.id === id),
-    toggle: (repo) => {
-      const items = load(key)
-      const idx = items.findIndex((x) => x.repo.id === repo.id)
-      if (idx >= 0) {
-        items.splice(idx, 1)
-        save(key, items)
-        return false
-      }
-      save(key, [{ repo, ts: Date.now() }, ...items])
-      return true
-    },
-    remove: (id) => save(key, load(key).filter((x) => x.repo.id !== id)),
+    has: (id) => hasIn(key, id),
+    toggle: (repo) => toggleIn(key, repo),
+    remove: (id) => removeIn(key, id),
   }
+}
+
+export function hasLocal(key: ListKey, id: number): boolean {
+  return hasIn(key, id)
+}
+
+export function toggleLocal(key: ListKey, repo: Repo): boolean {
+  return toggleIn(key, repo)
 }
 
 const EMPTY: SavedRepo[] = []
@@ -68,4 +97,15 @@ export function useLocalList(key: ListKey): LocalListApi {
     () => EMPTY,
   )
   return { items, ...api(key) }
+}
+
+export function useLocalHas(key: ListKey, id: number): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => hasIn(key, id),
+    () => false,
+  )
 }

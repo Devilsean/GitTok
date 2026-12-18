@@ -1,5 +1,7 @@
 import { getStarred, searchRepos } from '../api/github'
 import type { Repo } from '../api/types'
+import { assessRepoRisk } from '../utils/quality'
+import { isRepoSeen } from '../utils/seen'
 
 export interface FeedItem {
   repo: Repo
@@ -24,6 +26,26 @@ export interface Feed {
 
 export class RecommendError extends Error {}
 
+function preferUnseen(items: FeedItem[]): FeedItem[] {
+  const unseen: FeedItem[] = []
+  const seen: FeedItem[] = []
+  for (const item of items) {
+    if (isRepoSeen(item.repo.id)) seen.push(item)
+    else unseen.push(item)
+  }
+  return seen.length === 0 ? items : [...unseen, ...seen]
+}
+
+function deprioritizeRisky(items: FeedItem[]): FeedItem[] {
+  const safe: FeedItem[] = []
+  const risky: FeedItem[] = []
+  for (const item of items) {
+    if (assessRepoRisk(item.repo).suspicious) risky.push(item)
+    else safe.push(item)
+  }
+  return risky.length === 0 ? items : [...safe, ...risky]
+}
+
 /**
  * 热门流：GitHub 没有官方 Trending API。
  *
@@ -42,7 +64,7 @@ export function makeTrendingFeed(windowDays: number): Feed {
     showGrowth: true,
     getPage: async (page, perPage) => {
       const r = await searchRepos(q, page, perPage, 'stars')
-      return r.items.map((repo) => ({ repo }))
+      return preferUnseen(r.items.map((repo) => ({ repo })))
     },
   }
 }
@@ -60,7 +82,7 @@ export function makeFreshFeed(windowDays: number): Feed {
     showGrowth: true,
     getPage: async (page, perPage) => {
       const r = await searchRepos(q, page, perPage, 'stars')
-      return r.items.map((repo) => ({ repo }))
+      return deprioritizeRisky(preferUnseen(r.items.map((repo) => ({ repo }))))
     },
   }
 }
@@ -78,7 +100,7 @@ export function makeLanguageFeed(kind: 'language' | 'topic' | 'author', value: s
     showRank: kind !== 'author',
     getPage: async (page, perPage) => {
       const r = await searchRepos(q, page, perPage, 'stars')
-      return r.items.map((repo) => ({ repo }))
+      return preferUnseen(r.items.map((repo) => ({ repo })))
     },
   }
 }
@@ -170,7 +192,7 @@ export function makeRecommendFeed(seed = 0): Feed {
       const j = Math.floor(Math.random() * (i + 1))
       ;[out[i], out[j]] = [out[j], out[i]]
     }
-    return out
+    return preferUnseen(out)
   }
 
   return {

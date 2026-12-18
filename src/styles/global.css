@@ -21,6 +21,11 @@
   box-sizing: border-box;
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
 html,
 body,
 #root {
@@ -93,6 +98,8 @@ button {
   user-select: none;
   /* 禁掉系统双击缩放，把双击让给"点赞"手势（pinch 缩放不受影响） */
   touch-action: manipulation;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 100dvh;
 }
 
 .slide-center {
@@ -366,6 +373,12 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+.pill.risk {
+  background: rgba(210, 153, 34, 0.16);
+  border: 1px solid rgba(210, 153, 34, 0.5);
+  color: #f0c674;
+}
+
 /* ---------- README 一句话简介卡 ---------- */
 
 /* 形态判定未完成时的骨架层：轻量渐变，不铺 og 文字卡 */
@@ -462,7 +475,7 @@ button {
 .feed-pos {
   position: absolute;
   left: 16px;
-  bottom: 74px;
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
   z-index: 25;
   padding: 5px 13px;
   border-radius: 999px;
@@ -485,7 +498,7 @@ button {
 
 .swipe-hint {
   position: absolute;
-  top: 126px;
+  top: calc(126px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
@@ -915,8 +928,8 @@ button {
   top: 0;
   left: 0;
   right: 0;
-  height: 62px;
-  padding: 0 22px;
+  height: calc(62px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 22px 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1014,7 +1027,7 @@ button {
 
 .tabbar {
   position: fixed;
-  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1063,7 +1076,7 @@ button {
  */
 .overlay-top {
   position: absolute;
-  top: 70px;
+  top: calc(70px + env(safe-area-inset-top, 0px));
   left: 0;
   right: 0;
   display: flex;
@@ -1341,7 +1354,7 @@ button {
 
 .toaster {
   position: fixed;
-  top: 72px;
+  top: calc(72px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
@@ -1413,6 +1426,7 @@ button {
 
 .mine-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   max-width: 1100px;
@@ -1433,6 +1447,15 @@ button {
 
 .mine-head .link-btn {
   margin-left: auto;
+}
+
+.mine-seen {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.mine-head .link-btn + .link-btn {
+  margin-left: 0;
 }
 
 .cards-grid {
@@ -1539,7 +1562,7 @@ button {
   }
 
   .tabbar {
-    bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     width: calc(100% - 20px);
     justify-content: space-around;
   }
@@ -1552,7 +1575,7 @@ button {
   }
 
   .overlay-top {
-    top: 64px;
+    top: calc(64px + env(safe-area-inset-top, 0px));
     padding: 0 152px 0 16px;
   }
 
@@ -1561,7 +1584,22 @@ button {
   }
 
   .topbar {
-    padding: 0 14px;
+    padding: env(safe-area-inset-top, 0px) 14px 0;
+  }
+
+  .topbar-right {
+    gap: 8px;
+  }
+
+  .rate-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+  }
+}
+
+@media (max-width: 480px) {
+  .seen-chip {
+    display: none;
   }
 }
 
@@ -1595,11 +1633,11 @@ button {
 
   .feed-pos {
     left: 12px;
-    bottom: 72px;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
   }
 
   .swipe-hint {
-    top: 118px;
+    top: calc(118px + env(safe-area-inset-top, 0px));
     font-size: 12px;
     padding: 7px 14px;
     width: max-content;
@@ -1633,7 +1671,7 @@ button {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   animation: fade-in 0.2s ease;
 }
 
@@ -2290,6 +2328,7 @@ button {
   .owner-chip,
   .chipbar .chip,
   .chip-grid .chip,
+  .mine-head .chip,
   .media-readme-btn,
   .media-mini-btn {
     display: inline-flex;
@@ -2303,7 +2342,8 @@ button {
   }
 
   .chipbar .chip,
-  .chip-grid .chip {
+  .chip-grid .chip,
+  .mine-head .chip {
     padding: 0 15px;
   }
 
@@ -2315,6 +2355,29 @@ button {
 
   .media-readme-btn {
     padding: 0 14px;
+  }
+
+  .modal .btn,
+  .modal .input {
+    min-height: 44px;
+  }
+
+  .modal-head .x {
+    width: 44px;
+    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .topbar .logo,
+  .topbar .btn,
+  .user-chip .link-btn {
+    min-height: 44px;
+  }
+
+  .user-chip .link-btn {
+    padding: 0 8px;
   }
 }
 
@@ -2328,4 +2391,26 @@ button {
 .chipbar.is-scrollable {
   mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 26px), transparent 100%);
+}
+
+/* ---------- 移动端热门筛选 ---------- */
+
+.chipbar-compact {
+  display: none;
+}
+
+.filter-label {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+@media (max-width: 720px) {
+  .chipbar-wide {
+    display: none;
+  }
+
+  .chipbar-compact {
+    display: flex;
+  }
 }

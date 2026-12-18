@@ -1,8 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Repo } from '../api/types'
-import { cleanReadme, truncate } from '../utils/format'
 import { extractIntro, introDuplicatesDescription } from '../utils/insights'
 import { ogImage } from '../utils/media'
 import {
@@ -11,6 +8,7 @@ import {
   preloadImage,
   resolveMediaPlan,
 } from '../utils/mediaCache'
+import { LazyMarkdown, preloadMarkdown } from './LazyMarkdown'
 
 const FULL_MAX_CHARS = 6000
 const REDUCED_MOTION =
@@ -42,6 +40,11 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
   const [fading, setFading] = useState<Layer | null>(null)
   const shownRef = useRef<Layer | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const intro = useMemo(() => (content ? extractIntro(content) : ''), [content])
+  const introDuplicate = useMemo(
+    () => (intro ? introDuplicatesDescription(intro, repo.description) : false),
+    [intro, repo.description],
+  )
 
   useEffect(() => {
     // 换卡时先读缓存：预载过的卡直接拿到形态，无需等待 README
@@ -151,9 +154,7 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
           </button>
         </div>
         <div className="readme">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-            {truncate(cleanReadme(content), FULL_MAX_CHARS)}
-          </ReactMarkdown>
+          <LazyMarkdown content={content} maxChars={FULL_MAX_CHARS} />
         </div>
       </div>
     )
@@ -163,7 +164,15 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
     const loadedClass = isUnder ? ' loaded' : ''
     if (layer.kind === 'video') {
       const video = isUnder ? (
-        <video key={layer.src} className={`m-video${loadedClass}`} src={layer.src} muted loop playsInline />
+        <video
+          key={layer.src}
+          className={`m-video${loadedClass}`}
+          src={layer.src}
+          muted
+          loop
+          playsInline
+          preload="none"
+        />
       ) : (
         <video
           key={layer.src}
@@ -174,14 +183,21 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
           muted={muted}
           loop
           playsInline
+          preload={active ? 'auto' : 'none'}
           onCanPlay={(e) => e.currentTarget.classList.add('loaded')}
           onError={() => markBroken(layer.src)}
         />
       )
-      // 视频用 contain 居中，底下垫 og 模糊海报当背景
       return (
         <>
-          <img className="m-img m-blur" src={og} alt="" aria-hidden="true" />
+          <img
+            className="m-img m-blur"
+            src={og}
+            alt=""
+            aria-hidden="true"
+            loading={active ? 'eager' : 'lazy'}
+            decoding="async"
+          />
           {video}
         </>
       )
@@ -189,11 +205,20 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
     if (layer.kind === 'og') {
       return (
         <div key={layer.src}>
-          <img className="m-img m-blur" src={layer.src} alt="" aria-hidden="true" />
+          <img
+            className="m-img m-blur"
+            src={layer.src}
+            alt=""
+            aria-hidden="true"
+            loading={active ? 'eager' : 'lazy'}
+            decoding="async"
+          />
           <img
             className={`m-img m-contain${loadedClass}`}
             src={layer.src}
             alt={`${repo.full_name} 预览图`}
+            loading={active ? 'eager' : 'lazy'}
+            decoding="async"
             onLoad={(e) => e.currentTarget.classList.add('loaded')}
             onError={() => markBroken(layer.src)}
           />
@@ -206,6 +231,8 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
         className={`m-img${loadedClass}`}
         src={layer.src}
         alt={`${repo.full_name} 预览图`}
+        loading={active ? 'eager' : 'lazy'}
+        decoding="async"
         onLoad={(e) => e.currentTarget.classList.add('loaded')}
         onError={() => markBroken(layer.src)}
       />
@@ -233,7 +260,11 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
             </button>
           )}
           {content && (
-            <button className="media-readme-btn" onClick={() => setOpen(true)}>
+            <button
+              className="media-readme-btn"
+              onClick={() => setOpen(true)}
+              onPointerEnter={preloadMarkdown}
+            >
               📖 展开 README
             </button>
           )}
@@ -249,12 +280,12 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
   }
 
   if (content) {
-    const intro = extractIntro(content)
-    if (intro && !introDuplicatesDescription(intro, repo.description)) {
+    if (intro && !introDuplicate) {
       return (
         <div
           className="digest-card"
           onClick={() => setOpen(true)}
+          onPointerEnter={preloadMarkdown}
           title="点击展开完整 README"
         >
           <div className="digest-quote">“{intro}”</div>
@@ -269,8 +300,21 @@ export function CardMedia({ repo, active }: { repo: Repo; active: boolean }) {
   if (!broken.includes(og)) {
     return (
       <div className="slide-media og-mode">
-        <img className="m-img m-blur" src={og} alt="" aria-hidden="true" />
-        <img className="m-img m-contain loaded" src={og} alt={`${repo.full_name} 预览图`} />
+        <img
+          className="m-img m-blur"
+          src={og}
+          alt=""
+          aria-hidden="true"
+          loading={active ? 'eager' : 'lazy'}
+          decoding="async"
+        />
+        <img
+          className="m-img m-contain loaded"
+          src={og}
+          alt={`${repo.full_name} 预览图`}
+          loading={active ? 'eager' : 'lazy'}
+          decoding="async"
+        />
         <div className="media-scrim" />
       </div>
     )

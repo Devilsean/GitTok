@@ -56,7 +56,11 @@ export function useFeed(feed: Feed | null, enabled: boolean) {
       let retryAfterSec = 0
       if (e instanceof RecommendError) msg = e.message
       else if (e instanceof RateLimitError) {
-        msg = `GitHub API 限额已用尽${e.resetAt ? `，${e.resetAt} 后恢复` : ''}。登录后限额提升为 5000 次/小时`
+        const quotaTip =
+          e.bucket === 'search'
+            ? '登录后搜索限额提升为 30 次/分钟'
+            : '登录后核心接口限额提升为 5000 次/小时'
+        msg = `GitHub API 限额已用尽${e.resetAt ? `，${e.resetAt} 后恢复` : ''}。${quotaTip}`
         retryAfterSec = e.retryAfterSec
       } else if (e instanceof AuthError) {
         msg = '登录已失效，请点击右上角重新登录'
@@ -67,7 +71,7 @@ export function useFeed(feed: Feed | null, enabled: boolean) {
       setRetryAfterSec(retryAfterSec)
       setStatus('error')
     } finally {
-      busyRef.current = false
+      if (reqRef.current === req) busyRef.current = false
     }
   }, [feed, enabled, status])
 

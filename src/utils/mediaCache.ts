@@ -1,19 +1,28 @@
 import { getReadme } from '../api/github'
 import type { Repo } from '../api/types'
+import { LruMap } from './lru'
 import { extractHeroImage, extractHeroVideo, ogImage } from './media'
 
-const loadedImages = new Set<string>()
+const loadedImages = new LruMap<string, true>(300)
 
 /** 预载一张图（去重），成功返回 true */
 export function preloadImage(src: string): Promise<boolean> {
   if (loadedImages.has(src)) return Promise.resolve(true)
   return new Promise((resolve) => {
     const img = new Image()
-    img.onload = () => {
-      loadedImages.add(src)
-      resolve(true)
+    let settled = false
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      img.onload = null
+      img.onerror = null
+      if (ok) loadedImages.set(src, true)
+      resolve(ok)
     }
-    img.onerror = () => resolve(false)
+    const timer = window.setTimeout(() => finish(false), 8_000)
+    img.onload = () => finish(true)
+    img.onerror = () => finish(false)
     img.src = src
   })
 }
@@ -45,7 +54,7 @@ export interface MediaPlan {
   readme: string | null
 }
 
-const planCache = new Map<string, MediaPlan>()
+const planCache = new LruMap<string, MediaPlan>(80)
 const planPending = new Map<string, Promise<MediaPlan>>()
 
 /** 读取已缓存的形态判定（预载未完成时返回 null） */
@@ -121,15 +130,19 @@ export function resolveMediaPlan(repo: Repo): Promise<MediaPlan> {
 }
 
 /**
- * 预取一张卡的全部媒体：og 图 + README 主图/视频首块。
+ * 预取一张卡的全部媒体：README 主图/视频首块；og 只在需要时加载。
  * 形态判定结果一并缓存，卡片激活时无需再等 README。
  */
 export async function prefetchCardMedia(repo: Repo): Promise<void> {
-  void preloadImage(ogImage(repo.full_name))
   const plan = await resolveMediaPlan(repo)
   if (plan.video) {
     void prefetchVideo(plan.video)
+    void preloadImage(plan.og)
     return
   }
-  if (plan.hero) void preloadImage(plan.hero)
+  if (plan.hero) {
+    void preloadImage(plan.hero)
+    return
+  }
+  void preloadImage(plan.og)
 }

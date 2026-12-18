@@ -4,8 +4,9 @@ import { useSnapScroll } from '../hooks/useSnapScroll'
 import type { Feed } from '../feeds'
 import { prefetchGrowth } from '../utils/growth'
 import { prefetchCardMedia } from '../utils/mediaCache'
-import { bumpSeen } from '../utils/seen'
+import { bumpSeen, markRepoSeen } from '../utils/seen'
 import { RepoCard } from './RepoCard'
+import { ErrorBoundary } from './ErrorBoundary'
 
 interface Props {
   feed: Feed | null
@@ -172,6 +173,12 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
     }
   }, [active, activeIndex, hintDone])
 
+  const currentRepoId = items[activeIndex]?.repo.id
+  useEffect(() => {
+    if (!active || currentRepoId === undefined) return
+    markRepoSeen(currentRepoId)
+  }, [active, currentRepoId])
+
   // 记住刷到的位置：刷新 / 切走再回来都能接着刷
   useEffect(() => {
     if (!active || !feed || items.length === 0 || activeIndex <= 0) return
@@ -236,16 +243,29 @@ export function FeedViewer({ feed, active, overlay, onTopic, onAuthor }: Props) 
     <section className="viewer-wrap" style={{ display: active ? 'block' : 'none' }}>
       <div className="viewer" ref={containerRef}>
         {items.map((item, i) => (
-          <RepoCard
+          <ErrorBoundary
             key={item.repo.id}
-            item={item}
-            active={active && i === activeIndex}
-            index={i}
-            showRank={feed?.showRank ?? false}
-            showGrowth={feed?.showGrowth ?? false}
-            onTopic={onTopic}
-            onAuthor={onAuthor}
-          />
+            fallback={
+              <article className="slide" data-slide data-index={i}>
+                <div className="slide-center">
+                  <div className="center-msg">
+                    <div className="emoji">⚠️</div>
+                    <p className="muted">这张卡加载失败，继续下滑看看别的</p>
+                  </div>
+                </div>
+              </article>
+            }
+          >
+            <RepoCard
+              item={item}
+              active={active && i === activeIndex}
+              index={i}
+              showRank={feed?.showRank ?? false}
+              showGrowth={feed?.showGrowth ?? false}
+              onTopic={onTopic}
+              onAuthor={onAuthor}
+            />
+          </ErrorBoundary>
         ))}
 
         {items.length === 0 && (status === 'idle' || status === 'loading') && (

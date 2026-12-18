@@ -1,4 +1,5 @@
 import type { GitHubUser, Issue, IssueComment, Repo, SearchReposResponse } from './types'
+import { LruMap } from '../utils/lru'
 
 const API = 'https://api.github.com'
 
@@ -121,6 +122,11 @@ function updateRate(
 }
 
 // ---- 底层请求 ----
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') return undefined
+  return AbortSignal.timeout(ms)
+}
+
 async function ghFetch(
   path: string,
   init: RequestInit = {},
@@ -135,8 +141,15 @@ async function ghFetch(
 
   let res: Response
   try {
-    res = await fetch(API + path, { ...init, headers })
-  } catch {
+    res = await fetch(API + path, {
+      ...init,
+      headers,
+      signal: init.signal ?? timeoutSignal(15_000),
+    })
+  } catch (e) {
+    if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+      throw new ApiError('请求超时，请检查网络连接', 0)
+    }
     throw new ApiError('网络请求失败，请检查网络连接', 0)
   }
 
@@ -207,7 +220,8 @@ async function ghFetch(
 
 // ---- 搜索（含会话级缓存，避免来回切 Tab 重复请求） ----
 const SEARCH_TTL = 10 * 60 * 1000
-const searchCache = new Map<string, { at: number; data: SearchReposResponse }>()
+const searchCache = new LruMap<string, { at: number; data: SearchReposResponse }>(80)
+const searchPending = new Map<string, Promise<SearchReposResponse>>()
 
 function cacheGet(key: string): SearchReposResponse | null {
   const hit = searchCache.get(key)
@@ -217,10 +231,6 @@ function cacheGet(key: string): SearchReposResponse | null {
 }
 
 function cacheSet(key: string, data: SearchReposResponse): void {
-  if (searchCache.size > 80) {
-    const oldest = searchCache.keys().next().value
-    if (oldest) searchCache.delete(oldest)
-  }
   searchCache.set(key, { at: Date.now(), data })
 }
 
@@ -233,25 +243,37 @@ export async function searchRepos(
   const key = JSON.stringify([query, page, perPage, sort ?? ''])
   const hit = cacheGet(key)
   if (hit) return hit
+  const pending = searchPending.get(key)
+  if (pending) return pending
 
-  const params = new URLSearchParams({
-    q: query,
-    order: 'desc',
-    per_page: String(perPage),
-    page: String(page),
-  })
-  if (sort) params.set('sort', sort)
+  const task = (async (): Promise<SearchReposResponse> => {
+    const params = new URLSearchParams({
+      q: query,
+      order: 'desc',
+      per_page: String(perPage),
+      page: String(page),
+    })
+    if (sort) params.set('sort', sort)
 
-  const res = await ghFetch(`/search/repositories?${params}`, {}, 'search')
-  if (res.status === 422) throw new ApiError('查询语法无效，请换个关键词试试', 422)
-  if (!res.ok) throw new ApiError(`搜索失败（HTTP ${res.status}）`, res.status)
-  const data = (await res.json()) as SearchReposResponse
-  cacheSet(key, data)
-  return data
+    const res = await ghFetch(`/search/repositories?${params}`, {}, 'search')
+    if (res.status === 422) throw new ApiError('查询语法无效，请换个关键词试试', 422)
+    if (!res.ok) throw new ApiError(`搜索失败（HTTP ${res.status}）`, res.status)
+    const data = (await res.json()) as SearchReposResponse
+    cacheSet(key, data)
+    return data
+  })()
+
+  searchPending.set(key, task)
+  try {
+    return await task
+  } finally {
+    if (searchPending.get(key) === task) searchPending.delete(key)
+  }
 }
 
 // ---- README ----
-const readmeCache = new Map<string, string | null>()
+const readmeCache = new LruMap<string, string | null>(80)
+const readmePending = new Map<string, Promise<string | null>>()
 
 /**
  * README 拉取：优先走 raw.githubusercontent.com 直链——不消耗 GitHub API 额度、
@@ -259,25 +281,38 @@ const readmeCache = new Map<string, string | null>()
  * raw 拿不到时回退 API（能精确命中 README.rst 等非常规文件名）。
  */
 export async function getReadme(fullName: string, branch?: string): Promise<string | null> {
-  if (readmeCache.has(fullName)) return readmeCache.get(fullName)!
-  if (branch) {
-    const raw = await rawReadme(fullName, branch)
-    if (raw !== null) {
-      readmeCache.set(fullName, raw)
-      return raw
+  const cached = readmeCache.get(fullName)
+  if (cached !== undefined) return cached
+  const pending = readmePending.get(fullName)
+  if (pending) return pending
+
+  const task = (async (): Promise<string | null> => {
+    if (branch) {
+      const raw = await rawReadme(fullName, branch)
+      if (raw !== null) {
+        readmeCache.set(fullName, raw)
+        return raw
+      }
     }
+    const res = await ghFetch(`/repos/${fullName}/readme`, {
+      headers: { Accept: 'application/vnd.github.raw' },
+    })
+    if (res.status === 404) {
+      readmeCache.set(fullName, null)
+      return null
+    }
+    if (!res.ok) throw new ApiError(`README 获取失败（HTTP ${res.status}）`, res.status)
+    const text = await res.text()
+    readmeCache.set(fullName, text)
+    return text
+  })()
+
+  readmePending.set(fullName, task)
+  try {
+    return await task
+  } finally {
+    if (readmePending.get(fullName) === task) readmePending.delete(fullName)
   }
-  const res = await ghFetch(`/repos/${fullName}/readme`, {
-    headers: { Accept: 'application/vnd.github.raw' },
-  })
-  if (res.status === 404) {
-    readmeCache.set(fullName, null)
-    return null
-  }
-  if (!res.ok) throw new ApiError(`README 获取失败（HTTP ${res.status}）`, res.status)
-  const text = await res.text()
-  readmeCache.set(fullName, text)
-  return text
 }
 
 /** raw 直链并行尝试常见文件名；全部 404 / 网络失败返回 null，由调用方回退 API */
@@ -321,36 +356,36 @@ async function rawReadme(fullName: string, branch: string): Promise<string | nul
   if (rawCircuitOpen()) return null
   const names = ['README.md', 'readme.md']
   const timeout = rawTimeoutMs()
-  const results = await Promise.all(
-    names.map(async (name) => {
-      const started = Date.now()
-      try {
-        const res = await fetch(`https://raw.githubusercontent.com/${fullName}/${branch}/${name}`, {
-          signal: AbortSignal.timeout(timeout),
-        })
-        if (!res.ok) return null
-        const text = await res.text()
-        // 过短的内容多半是占位文件，交给 API 精确处理
-        if (text.trim().length < 80) return null
-        const cost = Date.now() - started
-        // 只统计"快到不像超时"的响应，避免把被掐断的请求算进延迟
-        if (cost < timeout) {
-          rawLatencyEma = rawLatencyEma === 0 ? cost : Math.round(rawLatencyEma * 0.7 + cost * 0.3)
-        }
-        return text
-      } catch {
-        return null
+  let networkFailed = false
+  for (const name of names) {
+    const started = Date.now()
+    try {
+      const res = await fetch(`https://raw.githubusercontent.com/${fullName}/${branch}/${name}`, {
+        signal: timeoutSignal(timeout),
+      })
+      if (res.status === 404) continue
+      if (!res.ok) {
+        networkFailed = true
+        break
       }
-    }),
-  )
-  const hit = results.find((t): t is string => !!t) ?? null
-  if (hit) {
-    rawFailStreak = 0
-    return hit
+      const text = await res.text()
+      if (text.trim().length < 80) continue
+      const cost = Date.now() - started
+      if (cost < timeout) {
+        rawLatencyEma = rawLatencyEma === 0 ? cost : Math.round(rawLatencyEma * 0.7 + cost * 0.3)
+      }
+      rawFailStreak = 0
+      return text
+    } catch {
+      networkFailed = true
+      break
+    }
   }
-  rawFailStreak++
-  if (rawFailStreak >= RAW_CIRCUIT_THRESHOLD) {
-    rawCircuitOpenUntil = Date.now() + RAW_CIRCUIT_COOLDOWN_MS
+  if (networkFailed) {
+    rawFailStreak++
+    if (rawFailStreak >= RAW_CIRCUIT_THRESHOLD) {
+      rawCircuitOpenUntil = Date.now() + RAW_CIRCUIT_COOLDOWN_MS
+    }
   }
   return null
 }
@@ -434,7 +469,7 @@ export async function getStarred(page = 1): Promise<Repo[]> {
 }
 
 // Star 状态的会话级缓存：卡片每次激活都重新查询的话，每张卡都要烧掉 1 次核心额度
-const starCache = new Map<string, boolean>()
+const starCache = new LruMap<string, boolean>(500)
 
 export async function checkStarred(fullName: string): Promise<boolean> {
   const hit = starCache.get(fullName)
@@ -458,6 +493,7 @@ export async function refreshRateLimit(): Promise<void> {
       headers: authToken
         ? { Accept: 'application/vnd.github+json', Authorization: `Bearer ${authToken}` }
         : { Accept: 'application/vnd.github+json' },
+      signal: timeoutSignal(10_000),
     })
     if (!res.ok) return
     const data = (await res.json()) as {
@@ -483,7 +519,10 @@ export async function refreshRateLimit(): Promise<void> {
 }
 
 // ---- 讨论（直接复用 GitHub Issues 作为评论系统） ----
-const issuesCache = new Map<string, Issue[]>()
+const issuesCache = new LruMap<string, Issue[]>(60)
+const issuesPending = new Map<string, Promise<Issue[]>>()
+const issueCommentsCache = new LruMap<string, IssueComment[]>(120)
+const issueCommentsPending = new Map<string, Promise<IssueComment[]>>()
 
 /** 仓库讨论列表（已过滤掉 PR）。sort=comments 最热 / created 最新 */
 export async function getRepoIssues(
@@ -493,26 +532,48 @@ export async function getRepoIssues(
   const key = `${fullName}:${sort}`
   const hit = issuesCache.get(key)
   if (hit) return hit
-  const res = await ghFetch(
-    `/repos/${fullName}/issues?state=all&sort=${sort}&direction=desc&per_page=20`,
-  )
-  if (res.status === 404) throw new ApiError('该仓库未开启 Issues', 404)
-  if (!res.ok) throw new ApiError(`讨论加载失败（HTTP ${res.status}）`, res.status)
-  const data = (await res.json()) as Issue[]
-  const list = data.filter((i) => !i.pull_request)
-  issuesCache.set(key, list)
-  return list
-}
+  const pending = issuesPending.get(key)
+  if (pending) return pending
 
-const issueCommentsCache = new Map<string, IssueComment[]>()
+  const task = (async (): Promise<Issue[]> => {
+    const res = await ghFetch(
+      `/repos/${fullName}/issues?state=all&sort=${sort}&direction=desc&per_page=20`,
+    )
+    if (res.status === 404) throw new ApiError('该仓库未开启 Issues', 404)
+    if (!res.ok) throw new ApiError(`讨论加载失败（HTTP ${res.status}）`, res.status)
+    const data = (await res.json()) as Issue[]
+    const list = data.filter((i) => !i.pull_request)
+    issuesCache.set(key, list)
+    return list
+  })()
+
+  issuesPending.set(key, task)
+  try {
+    return await task
+  } finally {
+    if (issuesPending.get(key) === task) issuesPending.delete(key)
+  }
+}
 
 export async function getIssueComments(fullName: string, number: number): Promise<IssueComment[]> {
   const key = `${fullName}#${number}`
   const hit = issueCommentsCache.get(key)
   if (hit) return hit
-  const res = await ghFetch(`/repos/${fullName}/issues/${number}/comments?per_page=30`)
-  if (!res.ok) throw new ApiError(`评论加载失败（HTTP ${res.status}）`, res.status)
-  const list = (await res.json()) as IssueComment[]
-  issueCommentsCache.set(key, list)
-  return list
+  const pending = issueCommentsPending.get(key)
+  if (pending) return pending
+
+  const task = (async (): Promise<IssueComment[]> => {
+    const res = await ghFetch(`/repos/${fullName}/issues/${number}/comments?per_page=30`)
+    if (!res.ok) throw new ApiError(`评论加载失败（HTTP ${res.status}）`, res.status)
+    const list = (await res.json()) as IssueComment[]
+    issueCommentsCache.set(key, list)
+    return list
+  })()
+
+  issueCommentsPending.set(key, task)
+  try {
+    return await task
+  } finally {
+    if (issueCommentsPending.get(key) === task) issueCommentsPending.delete(key)
+  }
 }

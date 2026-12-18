@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { getIssueComments, getRepoIssues } from '../api/github'
 import type { Issue, IssueComment, Repo } from '../api/types'
-import { cleanReadme, timeAgo, truncate } from '../utils/format'
+import { timeAgo } from '../utils/format'
+import { LazyMarkdown, preloadMarkdown } from './LazyMarkdown'
 
 type Sort = 'comments' | 'created'
 
@@ -24,6 +23,10 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
   const [issues, setIssues] = useState<Issue[] | null>(null)
   const [err, setErr] = useState('')
   const [expanded, setExpanded] = useState<Expanded | null>(null)
+
+  useEffect(() => {
+    preloadMarkdown()
+  }, [])
 
   useEffect(() => {
     let alive = true
@@ -66,7 +69,14 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
 
   return createPortal(
     <div className="comments-backdrop" onClick={onClose}>
-      <div className="comments-sheet" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      <div
+        className="comments-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="仓库讨论"
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+      >
         <div className="comments-head">
           <div className="comments-title">
             💬 讨论
@@ -143,9 +153,7 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
                 <div className="issue-detail">
                   {expanded.issue.body && (
                     <div className="readme compact">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {truncate(cleanReadme(expanded.issue.body), 400)}
-                      </ReactMarkdown>
+                      <LazyMarkdown content={expanded.issue.body} maxChars={400} />
                     </div>
                   )}
                   {expanded.comments === null && (
@@ -162,9 +170,7 @@ export function CommentsDrawer({ repo, onClose }: { repo: Repo; onClose: () => v
                           <span className="muted">{timeAgo(c.created_at)}</span>
                         </div>
                         <div className="readme compact">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {truncate(cleanReadme(c.body ?? ''), 300)}
-                          </ReactMarkdown>
+                          <LazyMarkdown content={c.body ?? ''} maxChars={300} />
                         </div>
                       </div>
                     </div>

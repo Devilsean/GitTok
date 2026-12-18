@@ -15,6 +15,7 @@ export interface Repo {
   stargazers_count: number
   forks_count: number
   open_issues_count: number
+  size?: number
   topics?: string[]
   created_at: string
   pushed_at: string

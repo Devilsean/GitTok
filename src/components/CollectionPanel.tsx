@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStarGrowth } from '../hooks/useStarGrowth'
 import { formatCount } from '../utils/format'
 import { ogImage } from '../utils/media'
+import { clearSeenHistory, getSeenRepoCount, useSeen } from '../utils/seen'
 import { pushToast } from '../utils/toast'
 import { useLocalList } from '../utils/store'
 
@@ -15,10 +16,32 @@ function MiniCard({
   repo: import('../api/types').Repo
   onRemove: () => void
 }) {
-  const growth = useStarGrowth(repo.full_name, true)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+  const growth = useStarGrowth(repo.full_name, visible)
   const growthValue = typeof growth === 'number' && growth >= 10 ? growth : null
+
+  useEffect(() => {
+    const el = cardRef.current
+    if (!el) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        setVisible(true)
+        io.disconnect()
+      },
+      { rootMargin: '200px' },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+
   return (
-    <div className="mini-card">
+    <div className="mini-card" ref={cardRef}>
       <img className="mini-og" src={ogImage(repo.full_name)} alt={`${repo.full_name} 预览图`} loading="lazy" />
       <div className="mini-head">
         <img src={repo.owner.avatar_url} className="avatar-s" alt={repo.owner.login} loading="lazy" />
@@ -53,7 +76,9 @@ function MiniCard({
 export function CollectionPanel() {
   const likes = useLocalList('gittok_likes')
   const marks = useLocalList('gittok_collections')
+  const seen = useSeen()
   const [sub, setSub] = useState<Sub>('marks')
+  const [seenCount, setSeenCount] = useState(() => getSeenRepoCount())
   const list = sub === 'likes' ? likes.items : marks.items
   const store = sub === 'likes' ? likes : marks
 
@@ -66,6 +91,7 @@ export function CollectionPanel() {
         <button className={`chip ${sub === 'likes' ? 'active' : ''}`} onClick={() => setSub('likes')}>
           ❤️ 点赞 {likes.items.length}
         </button>
+        <span className="mine-seen muted">已刷 {seen}</span>
         {list.length > 0 && (
           <button
             className="link-btn"
@@ -75,6 +101,19 @@ export function CollectionPanel() {
             }}
           >
             清空
+          </button>
+        )}
+        {seenCount > 0 && (
+          <button
+            className="link-btn"
+            title="清除后，已看过的仓库将不再被降权"
+            onClick={() => {
+              clearSeenHistory()
+              setSeenCount(0)
+              pushToast('已清除浏览记忆')
+            }}
+          >
+            清除已刷记录 ({seenCount})
           </button>
         )}
       </div>

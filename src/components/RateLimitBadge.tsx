@@ -13,7 +13,7 @@ export function RateLimitBadge() {
   return (
     <div
       className={`rate-badge ${cls}`}
-      title={`GitHub 搜索接口剩余额度${core}。搜索限额 10 次/分钟，是最容易用尽的；登录后提升为 5000 次/小时`}
+      title={`GitHub 搜索接口剩余额度${core}。搜索限额未登录 10 次/分钟、登录 30 次/分钟；核心接口未登录 60 次/小时、登录 5000 次/小时`}
     >
       API {snap.remaining}/{snap.limit}
     </div>

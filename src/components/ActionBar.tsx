@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { buzz } from '../utils/haptics'
 import { formatCount } from '../utils/format'
 import { pushToast } from '../utils/toast'
-import { useLocalList } from '../utils/store'
+import { toggleLocal, useLocalHas } from '../utils/store'
 import { BookmarkIcon, CommentIcon, HeartIcon, LinkIcon, StarIcon } from './icons'
 
 export function ActionBar({
@@ -18,8 +18,8 @@ export function ActionBar({
   onComments: () => void
 }) {
   const { token, setLoginOpen } = useAuth()
-  const likes = useLocalList('gittok_likes')
-  const marks = useLocalList('gittok_collections')
+  const liked = useLocalHas('gittok_likes', repo.id)
+  const marked = useLocalHas('gittok_collections', repo.id)
   const [starred, setStarred] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -66,13 +66,13 @@ export function ActionBar({
 
   function toggleLike() {
     buzz()
-    const now = likes.toggle(repo)
+    const now = toggleLocal('gittok_likes', repo)
     if (now) pushToast('已点赞 ❤️（保存在本地）')
   }
 
   function toggleMark() {
     buzz()
-    const now = marks.toggle(repo)
+    const now = toggleLocal('gittok_collections', repo)
     pushToast(now ? '已收藏 🔖（保存在本地）' : '已取消收藏')
   }
 
@@ -99,8 +99,12 @@ export function ActionBar({
   })
 
   function copyLink() {
-    navigator.clipboard
-      ?.writeText(repo.html_url)
+    if (!navigator.clipboard) {
+      pushToast('复制失败，请手动复制地址栏链接')
+      return
+    }
+    void navigator.clipboard
+      .writeText(repo.html_url)
       .then(() => pushToast('链接已复制 🔗'))
       .catch(() => pushToast('复制失败，请手动复制地址栏链接'))
   }
@@ -125,13 +129,13 @@ export function ActionBar({
   return (
     <div className="action-bar">
       <button
-        className={`action-btn ${likes.has(repo.id) ? 'liked' : ''}`}
+        className={`action-btn ${liked ? 'liked' : ''}`}
         onClick={toggleLike}
         title="点赞（本地）"
         aria-label="点赞"
       >
         <span className="ico">
-          <HeartIcon filled={likes.has(repo.id)} />
+          <HeartIcon filled={liked} />
         </span>
       </button>
       <button
@@ -158,13 +162,13 @@ export function ActionBar({
         <span className="count">{formatCount(repo.open_issues_count)}</span>
       </button>
       <button
-        className={`action-btn ${marks.has(repo.id) ? 'marked' : ''}`}
+        className={`action-btn ${marked ? 'marked' : ''}`}
         onClick={toggleMark}
         title="收藏（本地）"
         aria-label="收藏"
       >
         <span className="ico">
-          <BookmarkIcon filled={marks.has(repo.id)} />
+          <BookmarkIcon filled={marked} />
         </span>
       </button>
       <button className="action-btn" onClick={() => void share()} title="分享" aria-label="分享">

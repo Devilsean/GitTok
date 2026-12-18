@@ -5,8 +5,9 @@ import { formatCount, timeAgo } from '../utils/format'
 import { buzz } from '../utils/haptics'
 import { getInsight } from '../utils/insights'
 import { langColor } from '../utils/langColors'
+import { assessRepoRisk } from '../utils/quality'
 import { pushToast } from '../utils/toast'
-import { useLocalList } from '../utils/store'
+import { hasLocal, toggleLocal } from '../utils/store'
 import { ActionBar } from './ActionBar'
 import { CardMedia } from './CardMedia'
 import { CommentsDrawer } from './CommentsDrawer'
@@ -58,6 +59,7 @@ export function RepoCard({
   const { repo, reason } = item
   const color = langColor(repo.language)
   const insight = getInsight(repo)
+  const risk = assessRepoRisk(repo)
   // 真实增速（近 7 天新增星数，官方周度端点）。
   // undefined = 还在加载，null = 该仓库没有周度数据，数字 = 真实增量
   const growth = useStarGrowth(repo.full_name, active && !!showGrowth)
@@ -65,9 +67,6 @@ export function RepoCard({
   const burstSeq = useRef(0)
   const [commentsOpen, setCommentsOpen] = useState(false)
   const [descOpen, setDescOpen] = useState(false)
-  const likes = useLocalList('gittok_likes')
-  const likesRef = useRef(likes)
-  likesRef.current = likes
   const cardRef = useRef<HTMLElement>(null)
   const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null)
 
@@ -86,9 +85,8 @@ export function RepoCard({
     (x: number, y: number) => {
       fireBurst(x, y)
       buzz()
-      const l = likesRef.current
-      if (!l.has(repo.id)) {
-        l.toggle(repo)
+      if (!hasLocal('gittok_likes', repo.id)) {
+        toggleLocal('gittok_likes', repo)
         pushToast('点赞 ❤️（保存在本地）')
       }
     },
@@ -143,7 +141,7 @@ export function RepoCard({
   // tier 徽标（万星俱乐部 / 本周黑马…）保留：它答的是「多大/多新」，
   // 增速答的是「现在多快」，两者是不同的信息，不该互相挤掉。
   const tier = insight.tier
-  const hasBadges = showRank || !!reason || !!velocity || !!tier || growthValue !== null
+  const hasBadges = showRank || !!reason || !!velocity || !!tier || growthValue !== null || risk.suspicious
   // 用 repo.id 取模保证同一张卡稳定显示同两条提示，避免重渲染时闪变。
   // 偏移 +1 保证两条永远不同（4 条提示时相邻取模必然错开）。
   const tipA = TIPS[repo.id % TIPS.length]
@@ -194,6 +192,11 @@ export function RepoCard({
                 </span>
               )}
               {tier && <span className={`pill tier-${tier.kind}`}>{tier.label}</span>}
+              {risk.suspicious && (
+                <span className="pill risk" title={risk.reason}>
+                  ⚠️ 谨慎打开
+                </span>
+              )}
             </div>
           )}
 
